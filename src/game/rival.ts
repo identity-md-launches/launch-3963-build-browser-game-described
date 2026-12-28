@@ -20,13 +20,15 @@ interface Skill {
   most: number;
   /** Chance it rams even where a miss would carry it over the edge. */
   reckless: number;
+  /** Chance, at each look, that it goes for a player who has just dashed and cannot dash again yet. */
+  punish: number;
   motor: number;
 }
 
 const SKILLS: Record<Level, Skill> = {
-  easy: { react: 0.4, wobble: 0.28, dodge: 0.2, opening: 2.4, rest: 1.7, least: 0.3, most: 0.7, reckless: 0.3, motor: 0.84 },
-  medium: { react: 0.26, wobble: 0.17, dodge: 0.42, opening: 1.4, rest: 1.1, least: 0.4, most: 0.85, reckless: 0.2, motor: 0.92 },
-  hard: { react: 0.1, wobble: 0.05, dodge: 0.9, opening: 0.2, rest: 0.4, least: 0.5, most: 1, reckless: 0.1, motor: 1 },
+  easy: { react: 0.4, wobble: 0.28, dodge: 0.2, opening: 2.4, rest: 1.7, least: 0.3, most: 0.7, reckless: 0.3, punish: 0, motor: 0.84 },
+  medium: { react: 0.24, wobble: 0.19, dodge: 0.55, opening: 1.4, rest: 1.25, least: 0.4, most: 0.85, reckless: 0.2, punish: 0.12, motor: 0.92 },
+  hard: { react: 0.1, wobble: 0.05, dodge: 0.9, opening: 0.2, rest: 0.3, least: 0.5, most: 1, reckless: 0.12, punish: 0.6, motor: 1 },
 };
 
 type Mode = 'roam' | 'wind' | 'evade';
@@ -59,6 +61,8 @@ export class Rival {
     this.look -= dt;
     this.rest -= dt;
     this.hold -= dt;
+    // The other one is sliding about on the spill: this is the moment to strike.
+    if (foe.wet) this.rest -= dt;
     if (this.look <= 0) {
       this.look = this.skill.react * (0.7 + this.random() * 0.6);
       this.think(me, foe, table, left);
@@ -113,9 +117,14 @@ export class Rival {
     if (this.mode === 'evade' && this.hold > 0) return;
     this.mode = 'roam';
 
-    // A charge is coming this way: step aside, to the side nearer the middle.
-    if (threat < 0.4 && apart < 6.5 && random() < skill.dodge) {
-      if (apart < 4.4 && me.cooldown <= 0 && this.rest < this.skill.rest * 0.7) {
+    // Stung: it does not wait long to answer a hit.
+    if (me.sinceHit < 0.8) this.rest = Math.min(this.rest, skill.rest * 0.45);
+    if (foe.cooldown > 0.25 && apart < 4.5 && random() < skill.punish) this.rest = 0;
+
+    // A charge is coming this way: step aside, to the side nearer the middle. Out near the rim it takes no chances.
+    const wary = Math.min(0.95, skill.dodge + (mine > 2.8 ? 0.4 : 0));
+    if (threat < 0.4 && apart < 6.5 && random() < wary) {
+      if (apart < 4.4 && foe.charge < 0.6 && me.cooldown <= 0 && this.rest < this.skill.rest * 0.7) {
         // Close enough to beat it to the punch: a short jab knocks the charge out of it.
         this.mode = 'wind';
         this.goal = 0.12 + random() * 0.15;
@@ -134,11 +143,11 @@ export class Rival {
     if (mine > TABLE - 1.7) { this.go(me.x * 0.2, me.z * 0.2); if (random() < 0.7) return; }
 
     // Ram, if a miss would leave it on the table, or it feels lucky.
-    if (this.rest <= 0 && me.cooldown <= 0 && me.stun <= 0 && apart < 6.8 && !(me.wet && random() < 0.6)) {
+    if (this.rest <= 0 && me.cooldown <= 0 && me.stun <= 0 && apart < 6.8 && !(me.wet && random() < 0.6) && !(threat < 0.5 && apart < 4 && random() < 0.75)) {
       let goal = Math.min(1, Math.max(skill.least, (apart - 1.2) / 7) + random() * (skill.most - skill.least));
       const ax = (foe.x - me.x) / apart;
       const az = (foe.z - me.z) / apart;
-      const safe = (): boolean => Math.hypot(me.x + ax * dashReach(goal), me.z + az * dashReach(goal)) < TABLE - 0.35;
+      const safe = (): boolean => Math.hypot(me.x + ax * dashReach(goal, me.boost > 0), me.z + az * dashReach(goal, me.boost > 0)) < TABLE - 0.35;
       while (!safe() && goal > skill.least && dashReach(goal - 0.1) > apart - 1.4) goal -= 0.1;
       if (safe() || random() < skill.reckless || (theirs > TABLE - 2.6 && apart < 3.6 && random() < 0.5)) {
         this.mode = 'wind';

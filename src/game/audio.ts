@@ -4,7 +4,7 @@
 import type { Kit } from '../platform/kit/types';
 import type { Vac } from './vac';
 
-export type SoundName = 'round' | 'go' | 'tick' | 'dash' | 'bump' | 'ram' | 'crumbs' | 'spill' | 'over' | 'crash' | 'won' | 'lost' | 'matchWon' | 'matchLost';
+export type SoundName = 'round' | 'go' | 'tick' | 'lead' | 'time' | 'full' | 'clink' | 'dash' | 'bump' | 'ram' | 'crumbs' | 'spill' | 'over' | 'crash' | 'won' | 'lost' | 'matchWon' | 'matchLost';
 
 export interface SoundState { vacs: readonly [Vac, Vac]; playing: boolean; hurry: boolean; edge: boolean }
 
@@ -171,6 +171,19 @@ export function createSound(kit: Kit): Sound {
         case 'round': chime([0, 7], 0.14, 0.3, 0.3); break;
         case 'go': chime([12, 19], 0.07, 0.45, 0.36); break;
         case 'tick': tone('square', 880, 880, now, 0.07, 0.13, pan); break;
+        case 'lead': tone('triangle', strength > 0.5 ? 740 : 494, strength > 0.5 ? 988 : 370, now, 0.12, 0.24, pan); break;
+        case 'time':
+          // A bell: the clock has decided.
+          for (const [ratio, level] of [[1, 0.4], [2.76, 0.2], [5.4, 0.1]]) tone('sine', 523 * ratio, 520 * ratio, now, 1.3 / Math.sqrt(ratio), level, pan);
+          break;
+        case 'full':
+          tone('sine', 1318, 1330, now, 0.13, 0.2 * strength, pan);
+          tone('sine', 1976, 1990, now + 0.05, 0.16, 0.16 * strength, pan);
+          break;
+        case 'clink':
+          tone('sine', 2650, 2600, now, 0.22, 0.12 * strength, pan);
+          tone('sine', 4120, 4080, now, 0.13, 0.07 * strength, pan);
+          break;
         case 'dash':
           hiss('bandpass', 500 + strength * 500, 3600, now, 0.22 + strength * 0.16, 0.35 + strength * 0.35, pan, 0.8);
           tone('sawtooth', 150 + strength * 80, 60, now, 0.22, 0.14 + strength * 0.12, pan);

@@ -3,15 +3,15 @@
 // nearer the middle. Everything is placed from kit.hud.layout(), every frame.
 import * as THREE from 'three';
 import type { HudLayout, Rect } from '../platform/kit/types';
-import { RIVAL, ROUND_SECONDS, TO_WIN, YOU, type Match, type RoundResult } from './match';
+import { LAST_SECONDS, RIVAL, ROUND_SECONDS, TO_WIN, YOU, type Match, type RoundResult } from './match';
 import { fromMiddle } from './vac';
 
 export const INK = '#fff6e6';
 export const SURFACE = '#1d1512';
 export const ACCENT = '#ffcf56';
 const PLATE = 'rgba(29, 21, 18, 0.86)';
-const YOURS = '#4fe0ca';
-const GRITS = '#ff8a70';
+export const YOURS = '#4fe0ca';
+export const GRITS = '#ff8a70';
 const FACE = "Rubik, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif";
 // The whole scale: label, line, clock, card.
 const LABEL = `700 14px ${FACE}`;
@@ -24,15 +24,21 @@ const spot = new THREE.Vector3();
 
 export interface Rooms { board: Rect; table: Rect }
 
+/** A few words over the spot where something just happened. There is one at a time. */
+export interface Callout { text: string; color: string; x: number; z: number; age: number }
+export const CALLOUT_SECONDS = 1;
+
 const box = (left: number, top: number, right: number, bottom: number): Rect => ({ left, top, right, bottom });
 
 /** Where the scoreboard goes, and what that leaves for the table. */
 export function rooms(layout: HudLayout): Rooms {
-  const { width: w, height: h, inset, objective, pause, free, shape } = layout;
+  const { width: w, height: h, inset, objective, pause, counters, free, shape } = layout;
   const boardWide = shape === 'wide' ? 300 : 206;
   const boardTall = 48;
   const from = (objective ? objective.right : inset.left) + GAP;
-  const to = (pause ? pause.left : w - inset.right) - GAP;
+  // On a phone on its side the score stands in the top row as well.
+  const right = counters && counters.bottom < h / 2 ? counters.left : pause ? pause.left : w - inset.right;
+  const to = right - GAP;
   // In the top row, between the objective and the pause button; under them where that is too narrow.
   const inRow = to - from >= boardWide;
   const middle = Math.min(to - boardWide / 2, Math.max(from + boardWide / 2, w / 2));
@@ -63,7 +69,13 @@ const screenAt = (camera: THREE.PerspectiveCamera, w: number, h: number, x: numb
   return [(spot.x * 0.5 + 0.5) * w, (0.5 - spot.y * 0.5) * h];
 };
 
+/** What this frame has already written on. Later words look for room beside it, or stay away. */
+const taken: Rect[] = [];
+const roomFor = (left: number, top: number, wide: number, tall: number): boolean =>
+  taken.every((r) => left + wide <= r.left || left >= r.right || top + tall <= r.top || top >= r.bottom);
+
 function plate(c: CanvasRenderingContext2D, left: number, top: number, wide: number, tall: number, radius: number): void {
+  taken.push(box(left, top, left + wide, top + tall));
   c.fillStyle = PLATE;
   c.beginPath();
   c.roundRect(left, top, wide, tall, radius);
@@ -97,13 +109,15 @@ export function describe(result: RoundResult): string {
   return result.how === 'push' ? 'Grit knocked you off the table' : 'You went over the edge';
 }
 
-export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match, camera: THREE.PerspectiveCamera): void {
+export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match, camera: THREE.PerspectiveCamera, callout: Callout | null, tip: Rect | null, still: boolean): void {
   const c = canvas.getContext('2d');
   if (!c) return;
   const w = canvas.width;
   const h = canvas.height;
   c.clearRect(0, 0, w, h);
   c.textBaseline = 'middle';
+  taken.length = 0;
+  if (tip) taken.push(tip);
   const { board, table } = place;
   const cx = (board.left + board.right) / 2;
   const cy = (board.top + board.bottom) / 2 + 1;
@@ -113,7 +127,7 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
   // ---- the clock and the rounds won --------------------------------------------
   plate(c, board.left, board.top, board.right - board.left, board.bottom - board.top, 12);
   const left = match.stage === 'ready' ? ROUND_SECONDS : match.left;
-  const late = match.stage === 'live' && left <= 10;
+  const late = match.stage === 'live' && left <= LAST_SECONDS;
   c.font = CLOCK;
   c.textAlign = 'center';
   c.fillStyle = late ? ACCENT : INK;
@@ -141,7 +155,18 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
     c.textAlign = 'center';
     const wide = c.measureText(text).width + 20;
     plate(c, cx - wide / 2, board.bottom + 4, wide, 22, 11);
-    c.fillStyle = yours ? YOURS : GRITS;
+    // It lights up for a moment when the lead changes hands.
+    const fresh = still ? 0 : Math.max(0, 1 - match.ledFor / 0.5);
+    if (fresh > 0) {
+      c.globalAlpha = fresh * 0.5;
+      c.fillStyle = yours ? YOURS : GRITS;
+      c.beginPath();
+      c.roundRect(cx - wide / 2, board.bottom + 4, wide, 22, 11);
+      c.fill();
+      c.globalAlpha = 1;
+    }
+    // On its own colour the line would be hard to read, so it is written in ink until the light has gone.
+    c.fillStyle = fresh > 0.15 ? INK : yours ? YOURS : GRITS;
     c.fillText(text, cx, board.bottom + 16);
   }
 
@@ -163,35 +188,63 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
       c.strokeStyle = color; c.lineWidth = 4;
       c.beginPath(); c.moveTo(mx, my); c.lineTo(tx, ty); c.stroke();
     }
-    // The figures stand above the vacuums, over both lines.
+  }
+
+  drawCard(c, board, table, match, result, (z) => screenAt(camera, w, h, 0, 0.3, z)[1]);
+
+  // ---- words beside the vacuums, wherever the card leaves room ----------------------
+  c.textAlign = 'center';
+  if (match.stage === 'settled' && result && result.how === 'time' && match.since >= 0.5) {
+    const figures: Array<[number, number, string, number]> = [[you.x, you.z, YOURS, result.you], [rival.x, rival.z, GRITS, result.rival]];
     c.font = LINE;
-    c.textAlign = 'center';
-    if (grown >= 1) for (const [x, z, color, distance] of reach) {
+    for (const [x, z, color, distance] of figures) {
       const [px, py] = screenAt(camera, w, h, x, 0.6, z - 1.4);
-      plate(c, px - 22, py - 13, 44, 26, 13);
+      const y = roomFor(px - 22, py - 13, 44, 26) ? py : py - 30;
+      if (!roomFor(px - 22, y - 13, 44, 26)) continue;
+      plate(c, px - 22, y - 13, 44, 26, 13);
       c.fillStyle = color;
-      c.fillText(distance.toFixed(1), px, py + 1);
+      c.fillText(distance.toFixed(1), px, y + 1);
     }
   }
-  if (match.stage === 'ready' || (match.stage === 'live' && match.played < 2.5)) {
+  if (match.stage === 'live' && callout) {
+    c.font = LINE;
+    const wide = c.measureText(callout.text).width + 24;
+    const px = screenAt(camera, w, h, callout.x, 0.6, callout.z)[0];
+    const x = Math.max(table.left + wide / 2, Math.min(table.right - wide / 2, px));
+    // Above the two of them if they are both there, or under them where that is taken or outside the table's room.
+    const near = [you, rival].filter((v) => Math.hypot(v.x - callout.x, v.z - callout.z) < 3).map((v) => v.z);
+    const over = screenAt(camera, w, h, callout.x, 0.6, Math.min(callout.z, ...near) - 1.2)[1] - 16;
+    const under = screenAt(camera, w, h, callout.x, 0, Math.max(callout.z, ...near) + 1.2)[1] + 18;
+    const rise = still ? 0 : (1 - Math.pow(1 - callout.age / CALLOUT_SECONDS, 3)) * 14;
+    const y = [over - rise, under].find((at) => at - 14 > table.top && at + 14 < h - 8 && roomFor(x - wide / 2, at - 14, wide, 28));
+    if (y !== undefined) {
+      c.globalAlpha = Math.min(1, (CALLOUT_SECONDS - callout.age) * 5);
+      plate(c, x - wide / 2, y - 14, wide, 28, 14);
+      c.fillStyle = callout.color;
+      c.fillText(callout.text, x, y + 1);
+      c.globalAlpha = 1;
+    }
+  } else if (match.stage === 'ready' || (match.stage === 'live' && match.played < 2.5)) {
     c.font = LABEL;
-    c.textAlign = 'center';
     const tags: Array<[string, number, number, string]> = [['You', you.x, you.z, YOURS], ['Grit', rival.x, rival.z, GRITS]];
     for (const [name, x, z, color] of tags) {
       const [px, py] = screenAt(camera, w, h, x, 0.6, z - 1.35);
       const wide = c.measureText(name).width + 18;
+      if (!roomFor(px - wide / 2, py - 12, wide, 24)) continue;
       plate(c, px - wide / 2, py - 12, wide, 24, 12);
       c.fillStyle = color;
       c.fillText(name, px, py + 1);
     }
   }
+}
 
-  // ---- the round cards -------------------------------------------------------------
+/** The card that opens and closes a round. */
+function drawCard(c: CanvasRenderingContext2D, board: Rect, table: Rect, match: Match, result: RoundResult | undefined, rowOf: (z: number) => number): void {
   let head = '';
   let line = '';
   let color = INK;
   if (match.stage === 'ready') {
-    head = `Round ${match.round + 1}`;
+    head = `Round ${match.round + 1} of 3`;
     line = match.round === 0 ? 'First to two rounds wins' : match.wins[YOU] === match.wins[RIVAL] ? 'This one decides it' : match.wins[YOU] > 0 ? 'Win this and the table is yours' : 'Lose this and the table is lost';
   } else if (match.stage === 'live' && match.played < 0.7) {
     head = 'Go!';
@@ -203,17 +256,25 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
   }
   if (!head) return;
   const mid = (table.left + table.right) / 2;
-  // The card takes the half of the table the round was not decided in.
-  const winner = match.stage === 'settled' && result ? match.vacs[result.winner] : null;
-  const y = table.top + (table.bottom - table.top) * (winner && winner.z < 0.4 ? 0.66 : 0.2);
+  // On a small phone the card is set smaller, so that both vacuums stay in sight.
+  const small = table.right - table.left < 340;
+  const font = small ? CLOCK : CARD;
+  const tall = line ? (small ? 74 : 92) : small ? 48 : 64;
   c.textAlign = 'center';
-  c.font = CARD;
+  c.font = font;
   let wide = c.measureText(head).width;
   if (line) { c.font = LINE; wide = Math.max(wide, c.measureText(line).width); }
-  const tall = line ? 92 : 64;
-  plate(c, mid - wide / 2 - 24, y - 34, wide + 48, tall, 14);
-  c.font = CARD;
+  // It keeps to the half of the table where the round was not decided, and clear of the one it is about.
+  const winner = match.stage === 'settled' && result ? match.vacs[result.winner] : null;
+  const height = table.bottom - table.top;
+  const highest = board.bottom + 6;
+  let y = table.top + height * 0.2 - 34;
+  if (winner && winner.z < 0.4) y = Math.max(table.top + height * 0.66 - 34, rowOf(winner.z + 1.1) + 8);
+  else if (match.stage !== 'live') y = Math.min(y, rowOf((winner ? winner.z : 0) - 1.7) - 8 - tall);
+  y = Math.max(highest, Math.min(y, table.bottom + 8 - tall));
+  plate(c, mid - wide / 2 - 24, y, wide + 48, tall, 14);
+  c.font = font;
   c.fillStyle = color;
-  c.fillText(head, mid, y);
-  if (line) { c.font = LINE; c.fillStyle = INK; c.fillText(line, mid, y + 36); }
+  c.fillText(head, mid, y + (small ? 25 : 34));
+  if (line) { c.font = LINE; c.fillStyle = INK; c.fillText(line, mid, y + (small ? 53 : 70)); }
 }

@@ -10,10 +10,13 @@ export const BOOST_SECONDS = 3.2;
 const ROLL = 5;
 const CHARGE_ROLL = 0.42;
 const BOOST_ROLL = 1.5;
+/** Crumbs make the wheels faster, so a dash that starts on them leaves faster too. */
+const BOOST_DASH = 1.15;
 const DASH_MIN = 6.5;
 const DASH_ADD = 9.8;
 const DASH_COOLDOWN = 0.6;
 const GRIP = 5.5;
+const FIRM_SECONDS = 3;
 const WET = 0.13;
 
 /** What a driver asks of a vacuum: a direction on the table (length up to 1), a small turn, and whether the charge is held. */
@@ -29,6 +32,8 @@ export interface Vac {
   /** Seconds of dash left, and how strong that dash is, 0 to 1. */
   dash: number;
   power: number;
+  /** Seconds after a dash in which it still counts as a ram, if it is still going fast. */
+  lunge: number;
   cooldown: number;
   /** Seconds the cliff sensors stay blind after a dash. */
   blind: number;
@@ -41,6 +46,8 @@ export interface Vac {
   stun: number;
   /** Seconds since the other one last rammed it. */
   sinceHit: number;
+  /** Seconds it still stands firm after the start of a round, so that no round is lost to the first rush. */
+  firm: number;
   off: boolean;
   landed: boolean;
   y: number; vy: number; tilt: number;
@@ -50,15 +57,15 @@ export interface Vac {
 
 export function createVac(): Vac {
   return {
-    x: 0, z: 0, vx: 0, vz: 0, heading: 0, charge: 0, charging: false, dash: 0, power: 0, cooldown: 0, blind: 0, boost: 0,
-    grip: 1, wet: false, stun: 0, sinceHit: 99, off: false, landed: false, y: 0, vy: 0, tilt: 0, motor: 1,
+    x: 0, z: 0, vx: 0, vz: 0, heading: 0, charge: 0, charging: false, dash: 0, power: 0, lunge: 0, cooldown: 0, blind: 0, boost: 0,
+    grip: 1, wet: false, stun: 0, sinceHit: 99, firm: 0, off: false, landed: false, y: 0, vy: 0, tilt: 0, motor: 1,
   };
 }
 
 export function placeVac(v: Vac, x: number, z: number, heading: number): void {
   v.x = x; v.z = z; v.vx = 0; v.vz = 0; v.heading = heading;
-  v.charge = 0; v.charging = false; v.dash = 0; v.power = 0; v.cooldown = 0; v.blind = 0; v.boost = 0;
-  v.grip = 1; v.wet = false; v.stun = 0; v.sinceHit = 99; v.off = false; v.landed = false; v.y = 0; v.vy = 0; v.tilt = 0;
+  v.charge = 0; v.charging = false; v.dash = 0; v.power = 0; v.lunge = 0; v.cooldown = 0; v.blind = 0; v.boost = 0;
+  v.grip = 1; v.wet = false; v.stun = 0; v.sinceHit = 99; v.firm = FIRM_SECONDS; v.off = false; v.landed = false; v.y = 0; v.vy = 0; v.tilt = 0;
 }
 
 export const fromMiddle = (v: Vac): number => Math.hypot(v.x, v.z);
@@ -71,11 +78,11 @@ export function turnBetween(from: number, to: number): number {
   return d;
 }
 
-/** The speed a dash of this charge leaves with. */
-export const dashSpeed = (charge: number): number => DASH_MIN + DASH_ADD * charge;
+/** The speed a dash of this charge leaves with, plain or with crumbs in the motor. */
+export const dashSpeed = (charge: number, boosted = false): number => (DASH_MIN + DASH_ADD * charge) * (boosted ? BOOST_DASH : 1);
 const dashTime = (charge: number): number => 0.14 + 0.13 * charge;
 /** About how far a dash of this charge carries on dry wood when nothing is in the way. */
-export const dashReach = (charge: number): number => dashSpeed(charge) * (dashTime(charge) * 0.93 + 0.86 / GRIP);
+export const dashReach = (charge: number, boosted = false): number => dashSpeed(charge, boosted) * (dashTime(charge) * 0.93 + 0.86 / GRIP);
 
 /** One small step of a vacuum on the table. Says whether it launched a dash in this step. */
 export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
@@ -83,8 +90,10 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
   v.boost = Math.max(0, v.boost - dt);
   v.stun = Math.max(0, v.stun - dt);
   v.dash = Math.max(0, v.dash - dt);
+  v.lunge = Math.max(0, v.lunge - dt);
   v.blind = Math.max(0, v.blind - dt);
   v.sinceHit += dt;
+  v.firm = Math.max(0, v.firm - dt);
   // The wheels dry off over a moment after the spill.
   v.grip += ((v.wet ? WET : 1) - v.grip) * Math.min(1, dt * (v.wet ? 14 : 3.5));
 
@@ -98,9 +107,10 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
   } else if (v.charging) {
     v.charging = false;
     if (v.stun <= 0) {
-      const speed = dashSpeed(v.charge) * (0.55 + 0.45 * v.grip);
+      const speed = dashSpeed(v.charge, v.boost > 0) * (0.55 + 0.45 * v.grip);
       v.power = v.charge;
       v.dash = dashTime(v.charge);
+      v.lunge = v.dash + 0.35;
       v.cooldown = DASH_COOLDOWN + v.dash;
       v.blind = v.dash + 0.4 * v.power;
       v.vx = v.vx * 0.25 + Math.cos(v.heading) * speed;
@@ -139,7 +149,7 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
     }
   }
 
-  const bite = v.dash > 0 ? 0.5 : GRIP * v.grip * (v.stun > 0 ? 0.45 : 1);
+  const bite = v.dash > 0 ? 0.5 : GRIP * v.grip * (v.stun > 0 ? 0.62 : 1);
   const k = 1 - Math.exp(-bite * dt);
   v.vx += (goalX - v.vx) * k;
   v.vz += (goalZ - v.vz) * k;
@@ -185,9 +195,21 @@ export interface Bump {
   rammer: number;
   /** Where the harder-hit one was struck. */
   side: 'front' | 'side' | 'back';
+  /** The struck one was winding up a charge of its own, and flew further for it. */
+  caught: boolean;
 }
 
+/** Winding up lifts the wheels: the longer the charge, the further a hit throws it. */
+const OPEN = 0.5;
+/** Just hit, it digs in for a moment: a second hit straight after the first does less, so no one is juggled off the table. */
+const BRACE_SECONDS = 1.4;
+const BRACED = 0.58;
+const planted = (v: Vac): number => (v.sinceHit < BRACE_SECONDS || v.firm > 0 ? BRACED : 1) * (1 + (v.charging ? OPEN * v.charge : 0));
+
 const guard = (v: Vac, nx: number, nz: number): number => Math.cos(v.heading) * nx + Math.sin(v.heading) * nz;
+
+/** Faster than wheels alone can go, and out of a dash. */
+const ramming = (v: Vac): boolean => v.dash > 0 || (v.lunge > 0 && speedOf(v) > ROLL * 1.25);
 
 /** Two vacuums that touch push each other apart. A dash hits harder, a bumper in the way takes some of it. */
 export function collide(a: Vac, b: Vac): Bump | null {
@@ -203,37 +225,42 @@ export function collide(a: Vac, b: Vac): Bump | null {
 
   const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
   if (closing <= 0) return null;
-  const aDash = a.dash > 0;
-  const bDash = b.dash > 0;
+  const aDash = ramming(a);
+  const bDash = ramming(b);
   const aForce = aDash ? 1.1 + 0.36 * a.power : 1;
   const bForce = bDash ? 1.1 + 0.36 * b.power : 1;
   // 1 when its bumper faces the other one, -1 when its back does.
   const aFront = guard(a, nx, nz);
   const bFront = guard(b, -nx, -nz);
   const take = (front: number): number => (front > 0.65 ? 0.78 : front < -0.35 ? 1.28 : 1.08);
-  let onB = closing * 0.56 * (aForce / bForce) * take(bFront);
-  let onA = closing * 0.56 * (bForce / aForce) * take(aFront);
+  let onB = closing * 0.56 * (aForce / bForce) * take(bFront) * (aDash ? planted(b) : 1);
+  let onA = closing * 0.56 * (bForce / aForce) * take(aFront) * (bDash ? planted(a) : 1);
   const total = onA + onB;
-  if (total < closing * 1.06) { const lift = (closing * 1.06) / total; onA *= lift; onB *= lift; }
+  // What a braced one does not take, the one that rammed it takes back.
+  if (total < closing * 1.06) { const rest = closing * 1.06 - total; if (aDash && !bDash) onA += rest; else if (bDash && !aDash) onB += rest; else { onA += rest / 2; onB += rest / 2; } }
   a.vx -= nx * onA; a.vz -= nz * onA;
   b.vx += nx * onB; b.vz += nz * onB;
 
   const rammer = aDash && (!bDash || a.power >= b.power) ? 0 : bDash ? 1 : -1;
   const struck = rammer === 1 ? aFront : bFront;
+  const caught = rammer >= 0 && (rammer === 0 ? b : a).charge > 0.25;
   if (rammer >= 0) {
     // The one that rammed gives up its dash and brakes, so a good hit does not carry it over as well.
     const from = rammer === 0 ? a : b;
     const to = rammer === 0 ? b : a;
     from.dash = 0;
+    from.lunge = 0;
     from.blind = 0;
     from.vx *= 0.55; from.vz *= 0.55;
     to.dash = 0;
+    to.lunge = 0;
     to.stun = Math.max(to.stun, 0.22 + Math.min(0.4, closing * 0.026));
     to.charging = false; to.charge = 0;
     to.sinceHit = 0;
   }
   return {
     force: closing, rammer, x: a.x + nx * BODY, z: a.z + nz * BODY,
+    caught,
     side: struck > 0.65 ? 'front' : struck < -0.35 ? 'back' : 'side',
   };
 }

@@ -4,6 +4,7 @@
 // in vac.ts, crumbs and the spill in table.ts, the computer's driver in
 // rival.ts. kitchen.ts, vacuum.ts, props.ts and textures.ts draw it, camera.ts
 // frames it, board.ts writes the scoreboard, audio.ts makes every sound.
+// marks.ts lights and marks the table, glass.ts is the glass the drink was in.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -11,10 +12,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
-import { ACCENT, INK, SURFACE, describe, drawBoard, drawMenuShade, menuRoom, rooms } from './board';
+import { ACCENT, CALLOUT_SECONDS, GRITS, INK, SURFACE, YOURS, describe, drawBoard, drawMenuShade, menuRoom, rooms, type Callout } from './board';
 import { TableCamera } from './camera';
+import { buildGlass } from './glass';
 import { buildKitchen, reflections } from './kitchen';
-import { Match, RIVAL, YOU, type MatchEvent, type RoundResult } from './match';
+import { HitLight, ReachRing, RimGlow, Tracks } from './marks';
+import { LAST_SECONDS, Match, RIVAL, ROUND_SECONDS, YOU, type MatchEvent, type RoundResult } from './match';
 import { buildArrow, buildCrumbs, buildSpill, Bits } from './props';
 import { Rival, type Level } from './rival';
 import { BOOST_SECONDS, FLOOR, TABLE, fromMiddle, speedOf, type Drive } from './vac';
@@ -24,6 +27,16 @@ const BISCUIT = new THREE.Color(0xd79a4c);
 const DUST = new THREE.Color(0xcfc4b4);
 const SPARK = new THREE.Color(0xffe39a);
 const JUICE = new THREE.Color(0x8a2568);
+const TEAL = new THREE.Color(0x4fe0ca);
+const RED = new THREE.Color(0xff5a3c);
+const YOUR_LIGHT = 0x5ff5de;
+const GRIT_LIGHT = 0xff6a4d;
+/** How long the closing shot stands behind the end screen before the two of them spar again. */
+const CLOSING_SECONDS = 12;
+/** A gap between two frames of play longer than this was a pause. */
+const PAUSED_MS = 400;
+/** How long a tip stays once the round is on. */
+const TIP_SECONDS = 2.4;
 const STILL: Drive = { x: 0, z: 0, trim: 0, charge: false };
 
 function setup(kit: Kit): Game {
@@ -42,7 +55,12 @@ function setup(kit: Kit): Game {
   for (const model of models) scene.add(model.group);
   const crumbs = buildCrumbs(kit, scene);
   const spill = buildSpill(kit, scene);
-  const arrows = [buildArrow(kit, scene, 0x5ff5de), buildArrow(kit, scene, 0xff6a4d)];
+  const arrows = [buildArrow(kit, scene, YOUR_LIGHT), buildArrow(kit, scene, GRIT_LIGHT)];
+  const glass = buildGlass(kit, scene);
+  const tracks = new Tracks(kit, scene);
+  const glows = [new RimGlow(kit, scene, YOUR_LIGHT), new RimGlow(kit, scene, GRIT_LIGHT)];
+  const reaches = [new ReachRing(scene, 0x0b8f80), new ReachRing(scene, 0xb3200f)];
+  const light = new HitLight(kit, scene);
   const bits = new Bits(kit, scene);
   const sound = createSound(kit);
 
@@ -59,6 +77,12 @@ function setup(kit: Kit): Game {
   let aiming = 0;
   let slowFor = 0;
   let trail = 0;
+  let callout: Callout | null = null;
+  let playedAt = 0;
+  /** Seconds the tip of this round still shows. */
+  let tipFor = 0;
+  /** The end screen may be up: the table keeps the place it has beside that card. */
+  let closing = false;
 
   const seats = (): void => {
     match.vacs[YOU].motor = 1;
@@ -69,24 +93,22 @@ function setup(kit: Kit): Game {
   const tip = (input: InputState): string => {
     if (match.round === 0) {
       if (input.device === 'touch') return 'Drag on the left to steer. Hold Dash to charge, let go to ram.';
-      return input.device === 'gamepad' ? 'Hold A to charge, let go to ram.' : 'Hold Space to charge, let go to ram.';
+      return input.device === 'gamepad' ? 'Steer with the left stick. Hold A to charge, let go to ram.' : 'Steer with WASD or the arrows. Hold Space to charge, let go to ram.';
     }
-    if (match.round === 1) return 'Crumbs make you faster. The spill has no grip.';
-    return 'A long charge hits harder but turns slower. Aim first.';
+    if (match.round === 1) return 'Crumbs speed you up, dash too. The spill has no grip.';
+    return 'Charging leaves you open: a hit then throws you further.';
   };
 
   const roundLine = (result: RoundResult | undefined): string => {
     if (!result) return '';
-    const who = result.winner === YOU ? 'Won' : 'Lost';
-    if (result.how === 'time') return `${who} on the clock`;
-    return result.how === 'push' ? `${who} by a ram, ${(30 - result.left).toFixed(1)} s` : `${who} by a slip, ${(30 - result.left).toFixed(1)} s`;
+    return result.how === 'time' ? 'On time' : `${Math.max(1, Math.round(ROUND_SECONDS - result.left))} s`;
   };
 
   const finish = (winner: number): void => {
     const [mine, theirs] = match.wins;
     const last = match.rounds[match.rounds.length - 1];
     const results = [{ label: 'Rounds', value: `${mine} to ${theirs}` }];
-    match.rounds.forEach((result, i) => results.push({ label: `Round ${i + 1}`, value: roundLine(result) }));
+    match.rounds.forEach((result, i) => results.push({ label: `Round ${i + 1} ${result.winner === YOU ? 'won' : 'lost'}`, value: roundLine(result) }));
     results.push({ label: 'Rams landed', value: String(match.tally.rams) });
     if (results.length < 6) results.push({ label: 'Crumbs eaten', value: String(match.tally.crumbs) });
     const how = last ? `${describe(last)}. ` : '';
@@ -98,6 +120,20 @@ function setup(kit: Kit): Game {
     });
   };
 
+  /** A few words at the spot. A hit speaks over crumbs or a slip, never the other way round. */
+  const call = (text: string, color: string, x: number, z: number, minor = false): void => {
+    if (minor && callout && callout.age < 0.6) return;
+    callout = { text, color, x, z, age: 0 };
+  };
+
+  const goal = (): string => {
+    const round = `Round ${match.round + 1}`;
+    const result = match.rounds[match.round];
+    if (match.stage === 'settled' && result) return result.winner === YOU ? `${round}: you won it` : `${round}: Grit won it`;
+    if (match.stage !== 'live' || match.left > LAST_SECONDS) return `${round}: ram Grit off the table`;
+    return match.leader === YOU ? `${round}: hold the middle` : `${round}: get nearer the middle`;
+  };
+
   /** Everything that answers what just happened: sound, bits, the camera. Quiet while they spar behind the title. */
   const answer = (event: MatchEvent, input: InputState | null): void => {
     const { vacs, table } = match;
@@ -105,10 +141,13 @@ function setup(kit: Kit): Game {
     if (event.kind === 'round') {
       seats();
       spill.lay(table.spill);
+      glass.lay(table.spill);
+      tracks.clear();
+      callout = null;
       if (input) {
         sound.play('round');
-        kit.hud.objective(`Round ${event.round + 1} of 3`);
-        kit.hud.say(tip(input), match.readyFor + 2.4);
+        tipFor = match.readyFor + TIP_SECONDS;
+        kit.hud.say(tip(input), tipFor);
       }
     } else if (event.kind === 'go') {
       if (loud) sound.play('go');
@@ -117,22 +156,38 @@ function setup(kit: Kit): Game {
     } else if (event.kind === 'dash') {
       const v = vacs[event.who];
       bits.throwFrom(v.x - Math.cos(v.heading), 0.12, v.z - Math.sin(v.heading), 6 + Math.round(event.power * 10), 2 + event.power * 3, 0.09, DUST, -v.vx * 0.12, -v.vz * 0.12);
+      bits.ring(v.x, 0.07, v.z, 1.1 + event.power * 0.9, event.who === YOU ? YOUR_LIGHT : GRIT_LIGHT);
+      light.flash(v.x, v.z, event.who === YOU ? YOUR_LIGHT : GRIT_LIGHT, event.power * 0.25);
       if (loud) sound.play('dash', event.power, v.x / TABLE);
+    } else if (event.kind === 'full') {
+      const v = vacs[event.who];
+      bits.ring(v.x, 0.6, v.z, 1.5, event.who === YOU ? YOUR_LIGHT : GRIT_LIGHT);
+      if (loud) sound.play('full', event.who === YOU ? 1 : 0.5, v.x / TABLE);
+    } else if (event.kind === 'lead') {
+      if (loud) sound.play('lead', event.who === YOU ? 1 : 0);
     } else if (event.kind === 'bump') {
       const { bump } = event;
       const strength = Math.min(1, bump.force / 17);
       if (bump.rammer >= 0) {
         bits.throwFrom(bump.x, 0.4, bump.z, 8 + Math.round(strength * 18), 3 + strength * 6, 0.08, SPARK);
         bits.ring(bump.x, 0.09, bump.z, 1.4 + strength * 2, bump.rammer === YOU ? 0x8ffbe9 : 0xff9a80);
+        light.flash(bump.x, bump.z, bump.rammer === YOU ? YOUR_LIGHT : GRIT_LIGHT, strength);
+        if (bump.rammer === YOU) {
+          const where = bump.caught ? 'Caught Grit charging' : bump.side === 'back' ? 'From behind' : bump.side === 'side' ? 'Side hit' : 'Head-on';
+          call(`${where} +${event.points}`, YOURS, bump.x, bump.z);
+        } else call(bump.caught ? 'Grit caught you charging' : bump.side === 'back' ? 'Grit hit you from behind' : bump.side === 'side' ? 'Grit hit your side' : 'Grit hit you head-on', GRITS, bump.x, bump.z);
         if (loud) { sound.play('ram', strength, bump.x / TABLE); eye.bump(strength * 0.75); }
       } else if (loud) sound.play('bump', strength, bump.x / TABLE);
     } else if (event.kind === 'crumbs') {
       bits.throwFrom(event.x, 0.2, event.z, 14, 2, 0.12, BISCUIT, 0, 0, vacs[event.who]);
       bits.ring(event.x, 0.08, event.z, 1.8, 0xffd98a);
+      light.flash(event.x, event.z, 0xffc864, 0.2);
+      if (event.who === YOU) call('Faster', ACCENT, event.x, event.z, true);
       if (loud) sound.play('crumbs', 1, event.x / TABLE);
     } else if (event.kind === 'spill') {
       const v = vacs[event.who];
       bits.throwFrom(v.x, 0.08, v.z, 9, 2.4, 0.07, JUICE, v.vx * 0.3, v.vz * 0.3);
+      if (event.who === YOU) call('No grip', INK, v.x, v.z, true);
       if (loud) sound.play('spill', 1, v.x / TABLE);
     } else if (event.kind === 'over') {
       slowFor = kit.reducedMotion || !loud ? 0 : 0.55;
@@ -143,9 +198,18 @@ function setup(kit: Kit): Game {
       bits.ring(v.x, FLOOR + 0.35, v.z, 3.4, 0xffe7c2);
       if (loud) { sound.play('crash', 1, v.x / TABLE); eye.bump(0.5); }
     } else if (event.kind === 'settled') {
-      if (loud) sound.play(event.result.winner === YOU ? 'won' : 'lost');
+      const { winner, how } = event.result;
+      const v = vacs[winner];
+      callout = null;
+      if (loud) { tipFor = 0; kit.hud.say(''); }
+      bits.throwFrom(v.x, 0.7, v.z, 22, 5, 0.1, winner === YOU ? TEAL : RED);
+      bits.ring(v.x, 0.1, v.z, 2.6, winner === YOU ? YOUR_LIGHT : GRIT_LIGHT);
+      if (loud && how === 'time') sound.play('time');
+      if (loud) sound.play(winner === YOU ? 'won' : 'lost');
     } else if (event.kind === 'done') {
-      if (input) { sound.play(event.winner === YOU ? 'matchWon' : 'matchLost'); finish(event.winner); }
+      const v = vacs[event.winner];
+      bits.throwFrom(v.x, 0.8, v.z, 40, 7, 0.12, event.winner === YOU ? TEAL : RED);
+      if (input) { closing = true; sound.play(event.winner === YOU ? 'matchWon' : 'matchLost'); finish(event.winner); }
     }
   };
 
@@ -173,6 +237,16 @@ function setup(kit: Kit): Game {
     arrows[1].update(b, dt);
     crumbs.update(match.table.piles, time);
     spill.update(time);
+    const rolled = glass.update(dt, match.vacs);
+    if (rolled && playing) sound.play('clink', rolled === 'fell' ? 1 : 0.7, glass.x / TABLE);
+    tracks.update(dt, match.vacs);
+    light.update(dt);
+    const live = match.stage === 'live';
+    glows[0].update(dt, a, live, time);
+    glows[1].update(dt, b, live, time);
+    const last = playing && live && match.left <= LAST_SECONDS;
+    reaches[0].update(dt, a, last, match.leader === YOU);
+    reaches[1].update(dt, b, last, match.leader === RIVAL);
     kitchen.update(time);
     trail -= dt;
     if (trail <= 0) {
@@ -182,8 +256,8 @@ function setup(kit: Kit): Game {
       }
     }
     bits.update(dt, floorAt);
-    const edge = playing && match.stage === 'live' && !a.off && fromMiddle(a) > TABLE - 0.95;
-    sound.update(dt, { vacs: match.vacs, playing, hurry: playing && match.stage === 'live' && match.left <= 10, edge });
+    const edge = playing && live && !a.off && fromMiddle(a) > TABLE - 0.95;
+    sound.update(dt, { vacs: match.vacs, playing, hurry: last, edge });
   };
 
   // ---- drawing, with a soft glow on what is bright ---------------------------------
@@ -207,6 +281,7 @@ function setup(kit: Kit): Game {
 
   const spar = (): void => {
     sparring = true;
+    callout = null;
     level = 'medium';
     match.begin();
     for (const event of match.events.slice()) answer(event, null);
@@ -220,6 +295,11 @@ function setup(kit: Kit): Game {
     resize() { eye.resized(); },
     start(options: RunOptions) {
       sparring = false;
+      closing = false;
+      callout = null;
+      playedAt = performance.now();
+      // The table takes its place at once, so that nothing drawn over it has to travel.
+      eye.resized();
       level = options.rival === 'hard' ? 'hard' : options.rival === 'medium' ? 'medium' : 'easy';
       aiming = 0;
       slowFor = 0;
@@ -228,6 +308,10 @@ function setup(kit: Kit): Game {
       opened = false;
     },
     update(dt, input) {
+      // Coming back from a pause every key is up, and a charge that was held would fire by itself.
+      const now = performance.now();
+      if (now - playedAt > PAUSED_MS) match.dropCharge();
+      playedAt = now;
       // The first round's opening is answered here, once the kit's display is up and the device is known.
       if (!opened) { opened = true; answer({ kind: 'round', round: 0 }, input); }
 
@@ -248,17 +332,21 @@ function setup(kit: Kit): Game {
       }
       advance(dt, drive, input);
 
+      kit.hud.objective(goal());
+      kit.hud.counter('score', 'Score', String(match.score));
       kit.hud.meter('dash', 'Dash', me.charging ? me.charge : 0);
+      tipFor = Math.max(0, tipFor - dt);
+      if (callout) { callout.age += dt; if (callout.age >= CALLOUT_SECONDS) callout = null; }
       kit.hud.meter('boost', 'Crumb boost', me.boost / BOOST_SECONDS);
       const place = rooms(kit.hud.layout());
       eye.update(dt, place.table, kit.hud.layout().width, kit.hud.layout().height, kit.reducedMotion);
       show(dt, true);
       camera.updateMatrixWorld();
-      if (match.stage !== 'done') drawBoard(kit.hud.canvas, place, match, camera);
+      if (match.stage !== 'done') drawBoard(kit.hud.canvas, place, match, camera, callout, tipFor > 0 ? kit.hud.layout().say : null, kit.reducedMotion);
     },
     idle(dt) {
-      // After a match the closing shot stays: the winner turning on the table, the other on the floor.
-      if (match.stage !== 'done' || sparring) {
+      // After a match the closing shot stays a while: the winner turning on the table, the other on the floor.
+      if (match.stage !== 'done' || sparring || match.since > CLOSING_SECONDS) {
         if (!sparring || match.stage === 'done') spar();
         const [me, them] = match.vacs;
         advance(dt, match.stage === 'live' ? partner.steer(dt, me, them, match.table, match.left) : STILL, null);
@@ -266,7 +354,7 @@ function setup(kit: Kit): Game {
         match.advance(dt, STILL, STILL);
       }
       const layout = kit.hud.layout();
-      eye.update(dt, menuRoom(layout, sparring), layout.width, layout.height, true);
+      eye.update(dt, menuRoom(layout, !closing), layout.width, layout.height, true);
       show(dt, false);
       drawMenuShade(kit.hud.canvas, layout);
     },

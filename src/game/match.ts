@@ -6,6 +6,8 @@ import { BOOST_SECONDS, collide, createVac, dropVac, fromMiddle, placeVac, rollV
 export const ROUND_SECONDS = 30;
 export const ROUNDS = 3;
 export const TO_WIN = 2;
+/** When the clock starts to matter: the rings, the hurry in the music and the change of objective. */
+export const LAST_SECONDS = 10;
 export const YOU = 0;
 export const RIVAL = 1;
 const START_AT = 4;
@@ -24,7 +26,9 @@ export type MatchEvent =
   | { kind: 'go' }
   | { kind: 'tick'; left: number }
   | { kind: 'dash'; who: number; power: number }
-  | { kind: 'bump'; bump: Bump }
+  | { kind: 'full'; who: number }
+  | { kind: 'bump'; bump: Bump; points: number }
+  | { kind: 'lead'; who: number }
   | { kind: 'crumbs'; who: number; pile: number; x: number; z: number }
   | { kind: 'spill'; who: number }
   | { kind: 'over'; who: number }
@@ -50,6 +54,9 @@ export class Match {
   played = 0;
   score = 0;
   tally: Tally = { rams: 0, hardest: 0, crumbs: 0 };
+  /** Who is nearer the middle, and for how many seconds it has been so. */
+  leader = -1;
+  ledFor = 0;
   private wasWet: [boolean, boolean] = [false, false];
   private quiet = 0;
   private lastRam = -1;
@@ -74,12 +81,21 @@ export class Match {
     this.openRound(0);
   }
 
+  /** The player paused while charging: the charge is dropped, not fired. */
+  dropCharge(): void {
+    const v = this.vacs[YOU];
+    v.charging = false;
+    v.charge = 0;
+  }
+
   private openRound(round: number): void {
     this.round = round;
     this.stage = 'ready';
     this.since = 0;
     this.played = 0;
     this.lastRam = -1;
+    this.leader = -1;
+    this.ledFor = 0;
     this.wasWet = [false, false];
     placeVac(this.vacs[0], -START_AT, 0, 0);
     placeVac(this.vacs[1], START_AT, 0, Math.PI);
@@ -123,6 +139,13 @@ export class Match {
       if (this.vacs[0].off || this.vacs[1].off) { this.settleFall(); return; }
       if (this.played >= ROUND_SECONDS) { this.settleTime(); return; }
     }
+    const leader = fromMiddle(this.vacs[0]) < fromMiddle(this.vacs[1]) ? YOU : RIVAL;
+    this.ledFor += dt;
+    if (leader !== this.leader) {
+      if (this.leader >= 0 && this.left <= LAST_SECONDS && this.ledFor > 0.5) this.events.push({ kind: 'lead', who: leader });
+      this.leader = leader;
+      this.ledFor = 0;
+    }
     const now = Math.ceil(this.left);
     if (now !== before && now <= 5) this.events.push({ kind: 'tick', left: now });
   }
@@ -136,6 +159,7 @@ export class Match {
       this.wasWet[who] = v.wet;
       const power = v.charge;
       if (rollVac(v, who === 0 ? you : rival, h)) this.events.push({ kind: 'dash', who, power });
+      if (power < 1 && v.charge >= 1) this.events.push({ kind: 'full', who });
       if (v.off) this.events.push({ kind: 'over', who });
     }
     const bump = collide(vacs[0], vacs[1]);
@@ -156,16 +180,18 @@ export class Match {
   }
 
   private bumped(bump: Bump): void {
+    let points = 0;
     if (bump.rammer >= 0) {
       this.lastRam = bump.rammer;
       if (bump.rammer === YOU) {
         this.tally.rams += 1;
         this.tally.hardest = Math.max(this.tally.hardest, bump.force);
-        this.score += Math.round(bump.force * (bump.side === 'front' ? 2 : 4));
+        points = Math.round(bump.force * (bump.side === 'front' && !bump.caught ? 2 : 4));
+        this.score += points;
       }
     } else if (bump.force < 1.2 || this.quiet > 0) return;
     this.quiet = 0.12;
-    this.events.push({ kind: 'bump', bump });
+    this.events.push({ kind: 'bump', bump, points });
   }
 
   private settleFall(): void {

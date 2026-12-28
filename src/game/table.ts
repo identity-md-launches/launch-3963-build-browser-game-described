@@ -9,22 +9,26 @@ export interface Spill { x: number; z: number; reach: number[] }
 
 export const PILES = 3;
 export const SPILL_POINTS = 48;
-const RESPAWN = 4.5;
+/** How a round is laid: the size of the spill, how far from the middle it lies, and the seconds between fresh piles of crumbs. */
+interface Setting { spill: number; away: number; crumbs: number }
+// Each round has more on the table than the one before. In the last the spill reaches for the middle.
+const SETTINGS: Setting[] = [{ spill: 0.88, away: 3.9, crumbs: 5 }, { spill: 1.14, away: 3.7, crumbs: 4.2 }, { spill: 1.32, away: 2.9, crumbs: 3.4 }];
 
-export interface Table { piles: Pile[]; spill: Spill; nextPile: number }
+export interface Table { piles: Pile[]; spill: Spill; nextPile: number; every: number }
 
 export function createTable(): Table {
   const piles: Pile[] = [];
   for (let i = 0; i < PILES; i += 1) piles.push({ x: 0, z: 0, live: false, age: 0 });
-  return { piles, spill: { x: 0, z: 0, reach: new Array<number>(SPILL_POINTS).fill(1.5) }, nextPile: RESPAWN };
+  return { piles, spill: { x: 0, z: 0, reach: new Array<number>(SPILL_POINTS).fill(1.5) }, nextPile: SETTINGS[0].crumbs, every: SETTINGS[0].crumbs };
 }
 
 /** Lay the table for a round. Neither vacuum starts nearer to anything than the other. */
 export function layTable(table: Table, round: number, random: () => number): void {
+  const setting = SETTINGS[Math.min(round, SETTINGS.length - 1)];
   // The spill lies above or below the line the two start on, and changes side each round.
   const side = round % 2 === 0 ? 1 : -1;
   const angle = side * (Math.PI / 2) + (random() - 0.5) * 0.7;
-  const away = 3.4 + random() * 0.7;
+  const away = setting.away + (random() - 0.5) * 0.5;
   table.spill.x = Math.cos(angle) * away;
   table.spill.z = Math.sin(angle) * away;
   const a = random() * 6.28;
@@ -32,14 +36,15 @@ export function layTable(table: Table, round: number, random: () => number): voi
   const c = random() * 6.28;
   for (let i = 0; i < SPILL_POINTS; i += 1) {
     const t = (i / SPILL_POINTS) * Math.PI * 2;
-    table.spill.reach[i] = 1.62 + 0.3 * Math.sin(2 * t + a) + 0.2 * Math.sin(3 * t + b) + 0.1 * Math.sin(5 * t + c);
+    table.spill.reach[i] = setting.spill * (1.62 + 0.3 * Math.sin(2 * t + a) + 0.2 * Math.sin(3 * t + b) + 0.1 * Math.sin(5 * t + c));
   }
   table.piles.forEach((pile) => { pile.live = false; });
   const lean = (random() - 0.5) * 0.5;
   drop(table.piles[0], Math.cos(-side * (Math.PI / 2) + lean) * 4.4, Math.sin(-side * (Math.PI / 2) + lean) * 4.4);
   // One in the very middle, as far from one as from the other, to open the round with a clash.
   drop(table.piles[1], 0, 0);
-  table.nextPile = RESPAWN;
+  table.every = setting.crumbs;
+  table.nextPile = table.every;
 }
 
 function drop(pile: Pile, x: number, z: number): void {
@@ -61,7 +66,7 @@ export function ageTable(table: Table, dt: number, random: () => number, clear: 
   for (const pile of table.piles) pile.age += dt;
   table.nextPile -= dt;
   if (table.nextPile > 0) return false;
-  table.nextPile = RESPAWN;
+  table.nextPile = table.every;
   const spare = table.piles.find((pile) => !pile.live);
   if (!spare) return false;
   for (let attempt = 0; attempt < 12; attempt += 1) {

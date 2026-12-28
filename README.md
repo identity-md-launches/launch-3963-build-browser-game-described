@@ -1,28 +1,47 @@
-# Tokies game template
+# Vacuum Sumo
 
-A Vite + Three.js starting point for the browser games that launch on Tokies.
-A game built on it runs in a sandboxed frame with no network, generates everything
-it shows and plays in the browser, and works on keyboard and mouse, touch and controller.
+Sumo wrestling between two robot vacuum cleaners on a round kitchen table, seen from above. Steer the pale one, hold to
+charge a dash, and ram Grit, the dark one, over the edge. A round lasts 30 seconds; if nobody falls, whoever is nearer the
+middle wins it. Win two rounds out of three. It runs in the browser on keyboard, touch and controller, with no
+network and no asset files.
 
-One kit serves every kind of game. The brief of each job says which kind it is building
-(an adventure, an arcade game, a joke game, a puzzle, a calm place, or whatever its
-creator described) and with that how long a run is, how it ends and what it is scored on.
-
-The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
+The game is in `src/game`. It is built on the Tokies game template, a Vite and Three.js kit described below.
+[DESIGN.md](DESIGN.md) records the look, the rules worth tuning and what was checked.
 
 ## Run it
+
+Install once:
 
 ```bash
 npm install
 ```
 
+Work on it, with changes shown as you save:
+
 ```bash
 npm run dev
 ```
 
+Rebuild the site into `dist/`:
+
 ```bash
 npm run build
 ```
+
+Preview what was built:
+
+```bash
+npx vite preview
+```
+
+Check the types:
+
+```bash
+npx tsc --noEmit
+```
+
+`dist/` uses relative addresses, so any static host can serve it from any folder. It needs a server: opened as a file, the
+browser refuses its script.
 
 `npm run build` first reads `src/game` the way the publisher will (`scan/check.mjs`) and
 stops, naming the file, the line and the reason, if the publisher would refuse the source.

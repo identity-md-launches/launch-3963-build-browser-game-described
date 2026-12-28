@@ -152,7 +152,7 @@ export function buildArrow(kit: Kit, scene: THREE.Scene, color: number): Arrow {
       mesh.visible = shown > 0.02;
       if (!mesh.visible) return;
       if (v.charging) {
-        const length = Math.max(0.4, dashReach(v.charge) - 0.2);
+        const length = Math.max(0.4, dashReach(v.charge, v.boost > 0) - 0.2);
         mesh.scale.set(length, 1, 0.75 + v.charge * 0.6);
         texture.repeat.x = length / 0.8;
       }
