@@ -13,7 +13,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
+import type { Game, GameDefinition, InputState, Kit, RunOptions, RunSnapshot } from '../platform/kit/types';
 import { createSound } from './audio';
 import { ACCENT, CALLOUT_SECONDS, GRITS, INK, SURFACE, YOURS, describe, drawBoard, drawMenuShade, menuRoom, rooms, type Callout } from './board';
 import { TableCamera } from './camera';
@@ -98,6 +98,8 @@ function setup(kit: Kit): Game {
   let tipFor = 0;
   /** The end screen may be up: the table keeps the place it has beside that card. */
   let closing = false;
+  /** The last run's state, held from the end of its match until the next run starts. */
+  let kept: RunSnapshot | null = null;
 
   const seats = (): void => {
     match.vacs[YOU].motor = 1;
@@ -182,6 +184,11 @@ function setup(kit: Kit): Game {
       const v = vacs[event.who];
       bits.ring(v.x, 0.6, v.z, 1.5, event.who === YOU ? YOUR_LIGHT : GRIT_LIGHT);
       if (loud) sound.play('full', event.who === YOU ? 1 : 0.5, v.x / TABLE);
+    } else if (event.kind === 'sputter') {
+      const v = vacs[event.who];
+      bits.throwFrom(v.x - Math.cos(v.heading) * 0.9, 0.12, v.z - Math.sin(v.heading) * 0.9, 4, 0.9, 0.06, DUST);
+      if (event.who === YOU) call('Hold longer to dash', INK, v.x, v.z, true);
+      if (loud) sound.play('sputter', 1, v.x / TABLE);
     } else if (event.kind === 'lead') {
       if (loud) sound.play('lead', event.who === YOU ? 1 : 0);
     } else if (event.kind === 'bump') {
@@ -331,21 +338,45 @@ function setup(kit: Kit): Game {
 
   // ---- drawing, with a soft glow on what is bright ---------------------------------
   let composer: EffectComposer | null = null;
+  let passes: (RenderPass | ShaderPass | UnrealBloomPass | OutputPass)[] = [];
   let composedAt = '';
+  /** The quality and the renderer's pixel ratio the composer was made for: a change of either makes it again. */
+  let composedFor = '';
+  let composedRatio = 1;
+  let shadedFor = kit.quality;
   const buffer = new THREE.Vector2();
+  const unmake = (): void => {
+    if (!composer) return;
+    for (const pass of passes) pass.dispose();
+    composer.dispose();
+    composer = null;
+    passes = [];
+    composedAt = '';
+  };
   const render = (renderer: THREE.WebGLRenderer): void => {
-    if (kit.quality === 'low') { renderer.render(scene, camera); return; }
+    if (kit.quality !== shadedFor) { shadedFor = kit.quality; kitchen.shade(kit.quality); }
+    if (kit.quality === 'low') { unmake(); renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(buffer);
+    const ratio = renderer.getPixelRatio();
+    const made = `${kit.quality}@${ratio}`;
+    if (made !== composedFor) { unmake(); composedFor = made; }
     if (!composer) {
       const target = new THREE.WebGLRenderTarget(buffer.x, buffer.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 0 });
       composer = new EffectComposer(renderer, target);
-      composer.addPass(new RenderPass(scene, camera));
-      composer.addPass(new ShaderPass(LEVEL_LIGHT));
-      composer.addPass(new UnrealBloomPass(new THREE.Vector2(buffer.x / 2, buffer.y / 2), 0.26, 0.4, 1.15));
-      composer.addPass(new OutputPass());
+      // The composer multiplies every size it is given by this ratio; it is divided out below.
+      composedRatio = ratio;
+      passes = [new RenderPass(scene, camera), new ShaderPass(LEVEL_LIGHT), new UnrealBloomPass(new THREE.Vector2(buffer.x / 2, buffer.y / 2), 0.26, 0.4, 1.15), new OutputPass()];
+      for (const pass of passes) composer.addPass(pass);
     }
     const key = `${buffer.x}x${buffer.y}`;
-    if (key !== composedAt) { composedAt = key; composer.setSize(buffer.x, buffer.y); }
+    if (key !== composedAt) {
+      composedAt = key;
+      composer.setSize(buffer.x / composedRatio, buffer.y / composedRatio);
+      // A division by the ratio does not always multiply back to a whole pixel: the targets and passes take the exact buffer size.
+      composer.renderTarget1.setSize(buffer.x, buffer.y);
+      composer.renderTarget2.setSize(buffer.x, buffer.y);
+      for (const pass of passes) pass.setSize(buffer.x, buffer.y);
+    }
     composer.render();
   };
 
@@ -366,6 +397,7 @@ function setup(kit: Kit): Game {
     start(options: RunOptions) {
       sparring = false;
       closing = false;
+      kept = null;
       callout = null;
       playedAt = performance.now();
       // The table takes its place at once, so that nothing drawn over it has to travel.
@@ -378,9 +410,11 @@ function setup(kit: Kit): Game {
       opened = false;
     },
     update(dt, input) {
-      // Coming back from a pause every key is up, and a charge that was held would fire by itself.
+      // Coming back from a pause every key is up, and a charge that was held would fire by itself. A slow
+      // frame with the button still down is no pause: the charge is kept.
       const now = performance.now();
-      if (now - playedAt > PAUSED_MS) match.dropCharge();
+      const holding = input.held('jump') || input.held('primary') || input.held('dash');
+      if (now - playedAt > PAUSED_MS && !holding) match.dropCharge();
       playedAt = now;
       // The first round's opening is answered here, once the kit's display is up and the device is known.
       if (!opened) { opened = true; answer({ kind: 'round', round: 0 }, input); }
@@ -389,7 +423,7 @@ function setup(kit: Kit): Game {
       drive.x = input.move.x;
       drive.z = -input.move.y;
       drive.trim = 0;
-      drive.charge = input.held('jump') || input.held('primary') || input.held('dash');
+      drive.charge = holding;
       // While charging, the mouse, the right stick or a drag turns the aim finely, and the wheels follow the nose.
       const me = match.vacs[YOU];
       aiming = Math.max(0, aiming - dt);
@@ -429,8 +463,10 @@ function setup(kit: Kit): Game {
       drawMenuShade(kit.hud.canvas, layout);
     },
     snapshot() {
+      // Once a match is over its result stands, while the two spar again behind the end screen.
+      if (kept) return kept;
       const [me, them] = match.vacs;
-      return {
+      const shot: RunSnapshot = {
         score: match.score,
         progress: sparring ? 0 : match.progress,
         health: 1,
@@ -452,6 +488,8 @@ function setup(kit: Kit): Game {
           z: Math.round(me.z * 100) / 100,
         },
       };
+      if (closing) kept = shot;
+      return shot;
     },
   };
 }

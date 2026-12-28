@@ -175,9 +175,35 @@ back for jingles. A compressor and a limiter end the chain.
 - Crumbs give 1.5 times the rolling speed and 1.15 times the dash for 3.2 seconds.
 - A hit while the other charges throws it up to 1.5 times as far. A vacuum just hit, or in the first five seconds of
   a round, takes 0.52 of a hit, so no one is juggled off the table (`planted`, `src/game/vac.ts`).
+- In the first five seconds of a round (`FIRM_SECONDS`) the cliff sensors hold through stuns and dashes and a vacuum
+  is caught 0.3 inside the rim (`LIP`), so no round is lost to the first rush.
+- A dash needs at least 0.32 of a charge (`DASH_LEAST`, about 0.3 s of holding). Let go sooner and the motor sputters:
+  no dash, a 0.55 s cooldown, a cough, a puff of dust and the callout "Hold longer to dash".
+- A round decided on time freezes both vacuums where they were measured; the winner only turns on the spot. Both
+  distances show with as many decimals as it takes to tell them apart (up to three, `distances` in `board.ts`); a dead
+  level says who takes the tie.
+- The lead line's flash is the leader's colour at up to 0.35 alpha under ink text.
 - The three opponents are rows of `SKILLS` in `src/game/rival.ts`. All obey the player's rules.
 
 ## Validation record
+
+**Revision (review findings).** `npx tsc --noEmit`: no errors. `npm run check`: source check clean on 19 files.
+`npm run build`: succeeds; `dist/` is that output.
+
+- Headless rules replay (`Match` and `Rival` wired as in `index.ts`, dt 1/60, 100 matches per cell, the player steering
+  8-way at Grit). Before: tapping Dash at 5, 3 or 2 a second won 60 of 60 matches on every level, rounds 2.6 to 6 s.
+  After, matches won on Easy / Medium / Hard: tap 5 Hz 44 / 28 / 1, tap 3 Hz 40 / 19 / 0, just-past-minimum jabs
+  95 / 73 / 33, held full charges 99 / 84 / 72. Taps never ring Grit out; the earliest ring-out is now 5.4 s (was 2.6).
+- Time-out replay (200 Easy matches steering to the middle, 453 time-outs): positions 2.5 s after the decision moved
+  in 0 cases; shown distances were equal in 0 cases.
+- Headless Chromium with software WebGL, WebGL2 storage calls instrumented, 390 by 844 at device scale 2: on High the
+  canvas is 780x1688 and the composer's multisampled buffers are 780x1688 (were 1560x3376). Settings, Medium: canvas
+  585x1266, buffers remade at 585x1266 with no multisampling, shadow map remade at 1024. No console errors at 1280 by
+  720, 390 by 844 or 844 by 390.
+- Not measured here: frame rate on real hardware (software WebGL ran at 2 to 3 frames a second, which says nothing
+  about a laptop GPU), and a full match played by hand in a browser.
+
+**Stage 3.**
 
 Stage 3, run on Linux with headless Chromium 161 and software WebGL, on the production export served from a `/preview/`
 subpath. A virtual clock steps the game, so results do not depend on this machine's speed.

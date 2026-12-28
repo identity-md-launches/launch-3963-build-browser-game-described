@@ -47,6 +47,8 @@ browser refuses its script.
 stops, naming the file, the line and the reason, if the publisher would refuse the source.
 `npm run check` runs that reading alone. It takes a few seconds and uses no network.
 
+What was checked, how, and what was not, is in the validation record at the end of `DESIGN.md`.
+
 ## How it is split
 
 - `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all

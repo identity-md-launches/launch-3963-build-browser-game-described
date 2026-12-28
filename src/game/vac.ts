@@ -15,9 +15,14 @@ const BOOST_DASH = 1.15;
 const DASH_MIN = 6.5;
 const DASH_ADD = 9.8;
 const DASH_COOLDOWN = 0.6;
+/** A charge let go before this much is a sputter, not a dash: a tap only stalls the motor. */
+export const DASH_LEAST = 0.32;
+const SPUTTER_COOLDOWN = 0.55;
 const GRIP = 5.5;
 const FIRM_SECONDS = 5;
 const WET = 0.13;
+/** How far inside the edge a firm vacuum is caught. */
+const LIP = 0.3;
 
 /** What a driver asks of a vacuum: a direction on the table (length up to 1), a small turn, and whether the charge is held. */
 export interface Drive { x: number; z: number; trim: number; charge: boolean }
@@ -84,8 +89,11 @@ const dashTime = (charge: number): number => 0.14 + 0.13 * charge;
 /** About how far a dash of this charge carries on dry wood when nothing is in the way. */
 export const dashReach = (charge: number, boosted = false): number => dashSpeed(charge, boosted) * (dashTime(charge) * 0.93 + 0.86 / GRIP);
 
-/** One small step of a vacuum on the table. Says whether it launched a dash in this step. */
-export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
+/** What became of a charge let go: it launched a dash, or it sputtered for want of charge. */
+export type Release = 'dash' | 'sputter' | null;
+
+/** One small step of a vacuum on the table. Says what became of a charge let go in this step. */
+export function rollVac(v: Vac, drive: Drive, dt: number): Release {
   v.cooldown = Math.max(0, v.cooldown - dt);
   v.boost = Math.max(0, v.boost - dt);
   v.stun = Math.max(0, v.stun - dt);
@@ -100,13 +108,16 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
   const want = Math.min(1, Math.hypot(drive.x, drive.z));
   const free = v.stun <= 0 && v.dash <= 0;
 
-  let launched = false;
+  let launched: Release = null;
   if (drive.charge && free && (v.charging || v.cooldown <= 0)) {
     v.charging = true;
     v.charge = Math.min(1, v.charge + dt / CHARGE_SECONDS);
   } else if (v.charging) {
     v.charging = false;
-    if (v.stun <= 0) {
+    if (v.stun <= 0 && v.charge < DASH_LEAST) {
+      v.cooldown = SPUTTER_COOLDOWN;
+      launched = 'sputter';
+    } else if (v.stun <= 0) {
       const speed = dashSpeed(v.charge, v.boost > 0) * (0.55 + 0.45 * v.grip);
       v.power = v.charge;
       v.dash = dashTime(v.charge);
@@ -115,7 +126,7 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
       v.blind = v.dash + 0.4 * v.power;
       v.vx = v.vx * 0.25 + Math.cos(v.heading) * speed;
       v.vz = v.vz * 0.25 + Math.sin(v.heading) * speed;
-      launched = true;
+      launched = 'dash';
     }
     v.charge = 0;
   }
@@ -131,9 +142,10 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
   let goalX = drive.x * top;
   let goalZ = drive.z * top;
 
-  // Cliff sensors: its own wheels never take a vacuum over the edge. A dash or a shove still can.
+  // Cliff sensors: its own wheels never take a vacuum over the edge. A dash or a shove still can, once the
+  // first seconds of a round are over: until then the sensors hold through everything.
   const out = fromMiddle(v);
-  if (out > TABLE - 1.25 && v.blind <= 0 && v.stun <= 0) {
+  if (out > TABLE - 1.25 && (v.firm > 0 || (v.blind <= 0 && v.stun <= 0))) {
     const ox = v.x / out;
     const oz = v.z / out;
     const room = Math.max(0, (TABLE - 0.4 - out) / 0.85);
@@ -155,7 +167,15 @@ export function rollVac(v: Vac, drive: Drive, dt: number): boolean {
   v.vz += (goalZ - v.vz) * k;
   v.x += v.vx * dt;
   v.z += v.vz * dt;
-  if (fromMiddle(v) > TABLE) tip(v);
+  const now = fromMiddle(v);
+  if (v.firm > 0 && now > TABLE - LIP) {
+    // Still firm: it catches on the lip and stops there.
+    const ox = v.x / now;
+    const oz = v.z / now;
+    v.x = ox * (TABLE - LIP); v.z = oz * (TABLE - LIP);
+    const going = v.vx * ox + v.vz * oz;
+    if (going > 0) { v.vx -= ox * going; v.vz -= oz * going; }
+  } else if (now > TABLE) tip(v);
   return launched;
 }
 

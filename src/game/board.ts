@@ -103,8 +103,21 @@ export function drawMenuShade(canvas: HTMLCanvasElement, layout: HudLayout): voi
   c.fillRect(0, 0, w, h);
 }
 
+/** Both distances of a round decided on time, with as many decimals as it takes to tell them apart, up to three. */
+export function distances(result: RoundResult): [string, string] {
+  for (let places = 1; ; places += 1) {
+    const you = result.you.toFixed(places);
+    const rival = result.rival.toFixed(places);
+    if (you !== rival || places >= 3) return [you, rival];
+  }
+}
+
 export function describe(result: RoundResult): string {
-  if (result.how === 'time') return `Nearer the middle: ${Math.min(result.you, result.rival).toFixed(1)} to ${Math.max(result.you, result.rival).toFixed(1)}`;
+  if (result.how === 'time') {
+    const [you, rival] = distances(result);
+    if (you === rival) return `Level at ${you} from the middle: the tie goes to ${result.winner === YOU ? 'you' : 'Grit'}`;
+    return result.you < result.rival ? `Nearer the middle: ${you} to ${rival}` : `Nearer the middle: ${rival} to ${you}`;
+  }
   if (result.winner === YOU) return result.how === 'push' ? 'You knocked Grit off the table' : 'Grit went over the edge';
   return result.how === 'push' ? 'Grit knocked you off the table' : 'You went over the edge';
 }
@@ -167,7 +180,7 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
     // It lights up for a moment when the lead changes hands.
     const fresh = still ? 0 : Math.max(0, 1 - match.ledFor / 0.5);
     if (fresh > 0) {
-      c.globalAlpha = fresh * 0.5;
+      c.globalAlpha = fresh * 0.35;
       c.fillStyle = yours ? YOURS : GRITS;
       c.beginPath();
       c.roundRect(cx - wide / 2, board.bottom + 4, wide, 22, 11);
@@ -204,15 +217,17 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
   // ---- words beside the vacuums, wherever the card leaves room ----------------------
   c.textAlign = 'center';
   if (match.stage === 'settled' && result && result.how === 'time' && match.since >= 0.5) {
-    const figures: Array<[number, number, string, number]> = [[you.x, you.z, YOURS, result.you], [rival.x, rival.z, GRITS, result.rival]];
+    const [yourDistance, gritsDistance] = distances(result);
+    const figures: Array<[number, number, string, string]> = [[you.x, you.z, YOURS, yourDistance], [rival.x, rival.z, GRITS, gritsDistance]];
     c.font = LINE;
     for (const [x, z, color, distance] of figures) {
       const [px, py] = screenAt(camera, w, h, x, 0.6, z - 1.4);
-      const y = roomFor(px - 22, py - 13, 44, 26) ? py : py - 30;
-      if (!roomFor(px - 22, y - 13, 44, 26)) continue;
-      plate(c, px - 22, y - 13, 44, 26, 13);
+      const half = Math.max(22, c.measureText(distance).width / 2 + 10);
+      const y = roomFor(px - half, py - 13, half * 2, 26) ? py : py - 30;
+      if (!roomFor(px - half, y - 13, half * 2, 26)) continue;
+      plate(c, px - half, y - 13, half * 2, 26, 13);
       c.fillStyle = color;
-      c.fillText(distance.toFixed(1), px, y + 1);
+      c.fillText(distance, px, y + 1);
     }
   }
   if (match.stage === 'live' && callout) {

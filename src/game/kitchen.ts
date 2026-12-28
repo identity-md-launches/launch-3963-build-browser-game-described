@@ -11,6 +11,8 @@ import { FLOOR, TABLE } from './vac';
 export interface Kitchen {
   crowd: Crowd;
   update(time: number): void;
+  /** Shadows to suit the quality setting: none on low, a finer map on high. */
+  shade(quality: Kit['quality']): void;
 }
 
 const CHAIR_AT = 12.6;
@@ -196,9 +198,15 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   scene.add(new THREE.HemisphereLight(0xffeed6, 0x40352c, 0.5));
   const sun = new THREE.DirectionalLight(0xffd2a0, 1.75);
   sun.position.set(-17, 21, -13);
-  sun.castShadow = kit.quality !== 'low';
-  const detail = kit.quality === 'high' ? 2048 : 1024;
-  sun.shadow.mapSize.set(detail, detail);
+  const shade = (quality: Kit['quality']): void => {
+    sun.castShadow = quality !== 'low';
+    const detail = quality === 'high' ? 2048 : 1024;
+    if (sun.shadow.mapSize.x === detail) return;
+    sun.shadow.mapSize.set(detail, detail);
+    // The old map is made again at the new size on the next frame.
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  };
+  shade(kit.quality);
   sun.shadow.camera.left = -27; sun.shadow.camera.right = 27;
   sun.shadow.camera.top = 27; sun.shadow.camera.bottom = -27;
   sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
@@ -227,6 +235,7 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
 
   return {
     crowd: buildCrowd(kit, scene, seats),
+    shade,
     update(time) {
       leaves.forEach((stem, i) => { stem.rotation.z = Math.sin(time * 0.7 + i) * 0.03; });
     },

@@ -5,7 +5,7 @@ import type { Kit } from '../platform/kit/types';
 import { Tune } from './music';
 import type { Vac } from './vac';
 
-export type SoundName = 'round' | 'go' | 'tick' | 'lead' | 'time' | 'full' | 'clink' | 'dash' | 'bump' | 'ram' | 'crumbs' | 'patter' | 'spent' | 'spill' | 'gasp' | 'applause' | 'over' | 'crash' | 'won' | 'lost' | 'matchWon' | 'matchLost';
+export type SoundName = 'round' | 'go' | 'tick' | 'lead' | 'time' | 'full' | 'sputter' | 'clink' | 'dash' | 'bump' | 'ram' | 'crumbs' | 'patter' | 'spent' | 'spill' | 'gasp' | 'applause' | 'over' | 'crash' | 'won' | 'lost' | 'matchWon' | 'matchLost';
 
 export interface SoundState { vacs: readonly [Vac, Vac]; playing: boolean; round: number; hurry: boolean; edge: boolean }
 
@@ -188,6 +188,12 @@ export function createSound(kit: Kit): Sound {
         case 'full':
           tone('sine', 1318, 1330, now, 0.15, 0.3 * strength, pan);
           tone('sine', 1976, 1990, now + 0.05, 0.18, 0.24 * strength, pan);
+          break;
+        case 'sputter':
+          // Let go too soon: the motor coughs and nothing comes of it.
+          tone('square', 150, 95, now, 0.07, 0.13, pan);
+          tone('square', 125, 80, now + 0.09, 0.08, 0.1, pan);
+          hiss('lowpass', 900, 250, now, 0.16, 0.25, pan, 1);
           break;
         case 'clink':
           tone('sine', 2650, 2600, now, 0.22, 0.12 * strength, pan);

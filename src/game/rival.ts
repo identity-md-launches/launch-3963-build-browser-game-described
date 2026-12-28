@@ -1,7 +1,7 @@
 // The computer's driver. It plays by the player's rules: it sees where things
 // are, with a delay, and asks its vacuum to roll, turn, charge and let go.
 import { onSpill, type Table } from './table';
-import { TABLE, dashReach, fromMiddle, speedOf, turnBetween, type Drive, type Vac } from './vac';
+import { DASH_LEAST, TABLE, dashReach, fromMiddle, speedOf, turnBetween, type Drive, type Vac } from './vac';
 
 export type Level = 'easy' | 'medium' | 'hard';
 
@@ -109,7 +109,7 @@ export class Rival {
 
     if (this.mode === 'wind') {
       // It is about to be rammed: let go now, and get there first.
-      if (threat < 0.5 && apart < 5 && me.charge > 0.15 && random() < skill.dodge) this.goal = Math.min(this.goal, me.charge);
+      if (threat < 0.5 && apart < 5 && me.charge > DASH_LEAST && random() < skill.dodge) this.goal = Math.min(this.goal, me.charge);
       // Give up a charge the edge has made foolish.
       if (mine > TABLE - 1 && foe.x * me.x + foe.z * me.z > mine * mine) { this.mode = 'evade'; this.hold = 0.4; this.go(0, 0); }
       return;
@@ -127,7 +127,7 @@ export class Rival {
       if (apart < 4.4 && foe.charge < 0.6 && me.cooldown <= 0 && this.rest < this.skill.rest * 0.7) {
         // Close enough to beat it to the punch: a short jab knocks the charge out of it.
         this.mode = 'wind';
-        this.goal = 0.12 + random() * 0.15;
+        this.goal = DASH_LEAST + 0.02 + random() * 0.12;
         this.hold = 0.8;
         this.aimError = (random() - 0.5) * skill.wobble;
         return;

@@ -27,6 +27,7 @@ export type MatchEvent =
   | { kind: 'tick'; left: number }
   | { kind: 'dash'; who: number; power: number }
   | { kind: 'full'; who: number }
+  | { kind: 'sputter'; who: number }
   | { kind: 'bump'; bump: Bump; points: number }
   | { kind: 'lead'; who: number }
   | { kind: 'crumbs'; who: number; pile: number; x: number; z: number }
@@ -160,7 +161,9 @@ export class Match {
       if (v.wet && !this.wasWet[who]) this.events.push({ kind: 'spill', who });
       this.wasWet[who] = v.wet;
       const power = v.charge;
-      if (rollVac(v, who === 0 ? you : rival, h)) this.events.push({ kind: 'dash', who, power });
+      const release = rollVac(v, who === 0 ? you : rival, h);
+      if (release === 'dash') this.events.push({ kind: 'dash', who, power });
+      else if (release === 'sputter') this.events.push({ kind: 'sputter', who });
       if (power < 1 && v.charge >= 1) this.events.push({ kind: 'full', who });
       if (v.off) this.events.push({ kind: 'over', who });
     }
@@ -227,6 +230,12 @@ export class Match {
     const steps = Math.max(1, Math.ceil(dt / STEP));
     const h = dt / steps;
     const last = this.rounds[this.rounds.length - 1];
+    if (last && last.how === 'time') {
+      // The clock decided it: both stay exactly where they were measured, and the winner turns on the spot.
+      for (const v of this.vacs) { v.vx = 0; v.vz = 0; v.stun = 0; v.dash = 0; }
+      if (this.since > 0.7) this.vacs[last.winner].heading += dt * 5.5;
+      return;
+    }
     for (let i = 0; i < steps; i += 1) {
       for (let who = 0; who < 2; who += 1) {
         const v = this.vacs[who];
