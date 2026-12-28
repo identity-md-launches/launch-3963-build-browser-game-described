@@ -4,16 +4,20 @@
 // in vac.ts, crumbs and the spill in table.ts, the computer's driver in
 // rival.ts. kitchen.ts, vacuum.ts, props.ts and textures.ts draw it, camera.ts
 // frames it, board.ts writes the scoreboard, audio.ts makes every sound.
-// marks.ts lights and marks the table, glass.ts is the glass the drink was in.
+// marks.ts lights and marks the table, glass.ts is the glass the drink was in,
+// effects.ts is the streaks, stars, paper and dust, crowd.ts the four that watch,
+// music.ts the tune, and fuse.ts makes still parts cheap to draw.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
 import { ACCENT, CALLOUT_SECONDS, GRITS, INK, SURFACE, YOURS, describe, drawBoard, drawMenuShade, menuRoom, rooms, type Callout } from './board';
 import { TableCamera } from './camera';
+import { HitStars, LEVEL_LIGHT, Motes, Paper, Streak } from './effects';
 import { buildGlass } from './glass';
 import { buildKitchen, reflections } from './kitchen';
 import { HitLight, ReachRing, RimGlow, Tracks } from './marks';
@@ -27,8 +31,11 @@ const BISCUIT = new THREE.Color(0xd79a4c);
 const DUST = new THREE.Color(0xcfc4b4);
 const SPARK = new THREE.Color(0xffe39a);
 const JUICE = new THREE.Color(0x8a2568);
+const GLASS = new THREE.Color(0xd9f2f0);
 const TEAL = new THREE.Color(0x4fe0ca);
 const RED = new THREE.Color(0xff5a3c);
+const YOUR_PAPER = [TEAL, new THREE.Color(0xfff3d6), new THREE.Color(0xffcf56), new THREE.Color(0x1f9c8c)];
+const GRIT_PAPER = [RED, new THREE.Color(0x3a3236), new THREE.Color(0xe8d9bd)];
 const YOUR_LIGHT = 0x5ff5de;
 const GRIT_LIGHT = 0xff6a4d;
 /** How long the closing shot stands behind the end screen before the two of them spar again. */
@@ -62,6 +69,11 @@ function setup(kit: Kit): Game {
   const reaches = [new ReachRing(scene, 0x0b8f80), new ReachRing(scene, 0xb3200f)];
   const light = new HitLight(kit, scene);
   const bits = new Bits(kit, scene);
+  const streaks = [new Streak(kit, scene, YOUR_LIGHT), new Streak(kit, scene, GRIT_LIGHT)];
+  const stars = new HitStars(kit, scene);
+  const paper = new Paper(kit, scene);
+  const motes = new Motes(kit, scene);
+  const { crowd } = kitchen;
   const sound = createSound(kit);
 
   const match = new Match(Math.random);
@@ -79,6 +91,9 @@ function setup(kit: Kit): Game {
   let trail = 0;
   let callout: Callout | null = null;
   let playedAt = 0;
+  /** Which piles have been heard to land, and who had crumbs in the motor a frame ago. */
+  const landed: boolean[] = [];
+  const boosted: [boolean, boolean] = [false, false];
   /** Seconds the tip of this round still shows. */
   let tipFor = 0;
   /** The end screen may be up: the table keeps the place it has beside that card. */
@@ -129,9 +144,9 @@ function setup(kit: Kit): Game {
   const goal = (): string => {
     const round = `Round ${match.round + 1}`;
     const result = match.rounds[match.round];
-    if (match.stage === 'settled' && result) return result.winner === YOU ? `${round}: you won it` : `${round}: Grit won it`;
-    if (match.stage !== 'live' || match.left > LAST_SECONDS) return `${round}: ram Grit off the table`;
-    return match.leader === YOU ? `${round}: hold the middle` : `${round}: get nearer the middle`;
+    if (match.stage === 'settled' && result) return result.winner === YOU ? `${round} to you` : `${round} to Grit`;
+    if (match.stage !== 'live' || match.left > LAST_SECONDS) return `${round}: ram Grit off`;
+    return match.leader === YOU ? `${round}: hold the middle` : `${round}: get to the middle`;
   };
 
   /** Everything that answers what just happened: sound, bits, the camera. Quiet while they spar behind the title. */
@@ -143,6 +158,8 @@ function setup(kit: Kit): Game {
       spill.lay(table.spill);
       glass.lay(table.spill);
       tracks.clear();
+      for (const streak of streaks) streak.clear();
+      if (match.round === 0) paper.clear();
       callout = null;
       if (input) {
         sound.play('round');
@@ -150,6 +167,8 @@ function setup(kit: Kit): Game {
         kit.hud.say(tip(input), tipFor);
       }
     } else if (event.kind === 'go') {
+      bits.ring(0, 0.09, 0, 3.2, 0xffcf56);
+      crowd.cheer(0.5);
       if (loud) sound.play('go');
     } else if (event.kind === 'tick') {
       if (loud) sound.play('tick');
@@ -172,12 +191,19 @@ function setup(kit: Kit): Game {
         bits.throwFrom(bump.x, 0.4, bump.z, 8 + Math.round(strength * 18), 3 + strength * 6, 0.08, SPARK);
         bits.ring(bump.x, 0.09, bump.z, 1.4 + strength * 2, bump.rammer === YOU ? 0x8ffbe9 : 0xff9a80);
         light.flash(bump.x, bump.z, bump.rammer === YOU ? YOUR_LIGHT : GRIT_LIGHT, strength);
+        stars.burst(bump.x, bump.z, strength, bump.rammer === YOU ? YOUR_LIGHT : GRIT_LIGHT);
+        crowd.cheer(strength);
+        // A hard hit out near the edge takes the crowd's breath away.
+        if (loud && fromMiddle(vacs[bump.rammer === YOU ? RIVAL : YOU]) > TABLE - 2.2) sound.play('gasp', 0.4 + strength * 0.6, bump.x / TABLE);
         if (bump.rammer === YOU) {
           const where = bump.caught ? 'Caught Grit charging' : bump.side === 'back' ? 'From behind' : bump.side === 'side' ? 'Side hit' : 'Head-on';
           call(`${where} +${event.points}`, YOURS, bump.x, bump.z);
         } else call(bump.caught ? 'Grit caught you charging' : bump.side === 'back' ? 'Grit hit you from behind' : bump.side === 'side' ? 'Grit hit your side' : 'Grit hit you head-on', GRITS, bump.x, bump.z);
         if (loud) { sound.play('ram', strength, bump.x / TABLE); eye.bump(strength * 0.75); }
-      } else if (loud) sound.play('bump', strength, bump.x / TABLE);
+      } else {
+        bits.throwFrom(bump.x, 0.3, bump.z, 3 + Math.round(strength * 6), 1.6, 0.05, DUST);
+        if (loud) sound.play('bump', strength, bump.x / TABLE);
+      }
     } else if (event.kind === 'crumbs') {
       bits.throwFrom(event.x, 0.2, event.z, 14, 2, 0.12, BISCUIT, 0, 0, vacs[event.who]);
       bits.ring(event.x, 0.08, event.z, 1.8, 0xffd98a);
@@ -186,12 +212,20 @@ function setup(kit: Kit): Game {
       if (loud) sound.play('crumbs', 1, event.x / TABLE);
     } else if (event.kind === 'spill') {
       const v = vacs[event.who];
-      bits.throwFrom(v.x, 0.08, v.z, 9, 2.4, 0.07, JUICE, v.vx * 0.3, v.vz * 0.3);
+      bits.throwFrom(v.x, 0.08, v.z, 12, 2.6, 0.075, JUICE, v.vx * 0.3, v.vz * 0.3);
+      bits.ring(v.x, 0.08, v.z, 1.5, 0xc964a4);
       if (event.who === YOU) call('No grip', INK, v.x, v.z, true);
       if (loud) sound.play('spill', 1, v.x / TABLE);
     } else if (event.kind === 'over') {
+      const v = vacs[event.who];
       slowFor = kit.reducedMotion || !loud ? 0 : 0.55;
-      if (loud) sound.play('over', 1, vacs[event.who].x / TABLE);
+      const out = fromMiddle(v) || 1;
+      const ex = (v.x / out) * (TABLE - 0.3);
+      const ez = (v.z / out) * (TABLE - 0.3);
+      bits.throwFrom(ex, 0.2, ez, 16, 3.4, 0.09, DUST, v.vx * 0.25, v.vz * 0.25);
+      bits.ring(ex, 0.12, ez, 2, event.who === YOU ? GRIT_LIGHT : YOUR_LIGHT);
+      if (loud) eye.watch(v.x, v.z);
+      if (loud) sound.play('over', 1, v.x / TABLE);
     } else if (event.kind === 'crash') {
       const v = vacs[event.who];
       bits.throwFrom(v.x, FLOOR + 0.4, v.z, 26, 6, 0.13, DUST);
@@ -204,12 +238,20 @@ function setup(kit: Kit): Game {
       if (loud) { tipFor = 0; kit.hud.say(''); }
       bits.throwFrom(v.x, 0.7, v.z, 22, 5, 0.1, winner === YOU ? TEAL : RED);
       bits.ring(v.x, 0.1, v.z, 2.6, winner === YOU ? YOUR_LIGHT : GRIT_LIGHT);
+      crowd.salute();
+      if (loud && winner === YOU) sound.play('applause', 0.6);
       if (loud && how === 'time') sound.play('time');
       if (loud) sound.play(winner === YOU ? 'won' : 'lost');
     } else if (event.kind === 'done') {
       const v = vacs[event.winner];
       bits.throwFrom(v.x, 0.8, v.z, 40, 7, 0.12, event.winner === YOU ? TEAL : RED);
-      if (input) { closing = true; sound.play(event.winner === YOU ? 'matchWon' : 'matchLost'); finish(event.winner); }
+      if (input) {
+        paper.drop(event.winner === YOU ? 1 : 0.35, event.winner === YOU ? YOUR_PAPER : GRIT_PAPER);
+        crowd.salute();
+        sound.play('applause', event.winner === YOU ? 1 : 0.4);
+        closing = true; sound.play(event.winner === YOU ? 'matchWon' : 'matchLost');
+        finish(event.winner);
+      }
     }
   };
 
@@ -238,9 +280,36 @@ function setup(kit: Kit): Game {
     crumbs.update(match.table.piles, time);
     spill.update(time);
     const rolled = glass.update(dt, match.vacs);
+    if (rolled) bits.throwFrom(glass.x, rolled === 'fell' ? FLOOR + 0.3 : 0.4, glass.z, rolled === 'fell' ? 14 : 5, rolled === 'fell' ? 3 : 1.6, 0.06, GLASS);
     if (rolled && playing) sound.play('clink', rolled === 'fell' ? 1 : 0.7, glass.x / TABLE);
     tracks.update(dt, match.vacs);
     light.update(dt);
+    stars.update(dt);
+    paper.update(dt);
+    motes.update(time);
+    streaks[0].update(dt, a);
+    streaks[1].update(dt, b);
+    // The crowd watches the one in trouble, or the space between the two.
+    const watched = a.off ? a : b.off ? b : null;
+    crowd.update(dt, time, watched ? watched.x : (a.x + b.x) / 2, watched ? watched.z : (a.z + b.z) / 2);
+    match.table.piles.forEach((pile, i) => {
+      const down = pile.live && pile.age >= 0.35;
+      if (down && landed[i] === false) {
+        bits.throwFrom(pile.x, 0.1, pile.z, 6, 1.3, 0.05, BISCUIT);
+        bits.ring(pile.x, 0.05, pile.z, 1.1, 0xffe2a4);
+        if (playing) sound.play('patter', 1, pile.x / TABLE);
+      }
+      landed[i] = down;
+    });
+    for (const who of [YOU, RIVAL]) {
+      const v = match.vacs[who];
+      const fast = v.boost > 0;
+      if (boosted[who] && !fast && !v.off && match.stage === 'live') {
+        bits.ring(v.x, 0.1, v.z, 0.9, 0xd8b98a);
+        if (playing && who === YOU) sound.play('spent', 1, v.x / TABLE);
+      }
+      boosted[who] = fast;
+    }
     const live = match.stage === 'live';
     glows[0].update(dt, a, live, time);
     glows[1].update(dt, b, live, time);
@@ -257,7 +326,7 @@ function setup(kit: Kit): Game {
     }
     bits.update(dt, floorAt);
     const edge = playing && live && !a.off && fromMiddle(a) > TABLE - 0.95;
-    sound.update(dt, { vacs: match.vacs, playing, hurry: last, edge });
+    sound.update(dt, { vacs: match.vacs, playing, round: match.round, hurry: last, edge });
   };
 
   // ---- drawing, with a soft glow on what is bright ---------------------------------
@@ -271,6 +340,7 @@ function setup(kit: Kit): Game {
       const target = new THREE.WebGLRenderTarget(buffer.x, buffer.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 0 });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(new ShaderPass(LEVEL_LIGHT));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(buffer.x / 2, buffer.y / 2), 0.26, 0.4, 1.15));
       composer.addPass(new OutputPass());
     }
@@ -388,8 +458,8 @@ function setup(kit: Kit): Game {
 
 export const gameDefinition: GameDefinition = {
   title: 'Vacuum Sumo',
-  tagline: 'Two robot vacuums. One kitchen table.',
-  briefing: 'Ram Grit, the dark vacuum, off the table. After 30 seconds, whoever is nearer the middle takes the round. Win two rounds out of three.',
+  tagline: 'Two robot vacuums. One table.',
+  briefing: 'Charge a dash and ram Grit, the dark vacuum, off the kitchen table. If nobody falls in 30 seconds, whoever is nearer the middle wins the round. Best of three.',
   theme: { accent: ACCENT, ink: INK, surface: SURFACE },
   actions: { jump: 'Dash' },
   options: [{ id: 'rival', label: 'Opponent', choices: [{ id: 'easy', label: 'Easy' }, { id: 'medium', label: 'Medium' }, { id: 'hard', label: 'Hard' }] }],

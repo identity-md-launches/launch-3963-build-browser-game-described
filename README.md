@@ -3,10 +3,10 @@
 Sumo wrestling between two robot vacuum cleaners on a round kitchen table, seen from above. Steer the pale one, hold to
 charge a dash, and ram Grit, the dark one, over the edge. A round lasts 30 seconds; if nobody falls, whoever is nearer the
 middle wins it. Win two rounds out of three. It runs in the browser on keyboard, touch and controller, with no
-network and no asset files.
+network and no asset files: every shape, texture and sound is made in code.
 
 The game is in `src/game`. It is built on the Tokies game template, a Vite and Three.js kit described below.
-[DESIGN.md](DESIGN.md) records the look, the rules worth tuning and what was checked.
+[DESIGN.md](DESIGN.md) records the look, the sound, the rules worth tuning, and what was checked with the results.
 
 ## Run it
 

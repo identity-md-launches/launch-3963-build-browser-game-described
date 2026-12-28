@@ -190,3 +190,20 @@ export function chevrons(kit: Kit): THREE.Texture {
   texture.wrapS = THREE.RepeatWrapping;
   return texture;
 }
+
+/** A soft round spot, for dust in the light and for steam. */
+export function softDot(kit: Kit): THREE.Texture {
+  const canvas = kit.canvas2d(64, 64);
+  const c = canvas.getContext('2d');
+  if (c) {
+    const glow = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    glow.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    glow.addColorStop(0.35, 'rgba(255, 255, 255, 0.55)');
+    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    c.fillStyle = glow;
+    c.fillRect(0, 0, 64, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}

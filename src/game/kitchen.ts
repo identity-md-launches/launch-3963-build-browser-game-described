@@ -3,12 +3,17 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Kit } from '../platform/kit/types';
+import { SEAT_TOP, buildCrowd, type Crowd, type Seat } from './crowd';
+import { fuse, type Piece } from './fuse';
 import { floorTiles, grain, seeded, tableTop, weave, type Surface } from './textures';
 import { FLOOR, TABLE } from './vac';
 
 export interface Kitchen {
+  crowd: Crowd;
   update(time: number): void;
 }
+
+const CHAIR_AT = 12.6;
 
 /** One environment for everything, so every glossy surface reflects the same room. */
 export function reflections(kit: Kit): THREE.Texture {
@@ -31,12 +36,17 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   const cloth = weave(kit);
   const paint = (color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness, map: plastic.map, bumpMap: plastic.bump, bumpScale: 0.6 });
-  const put = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = scene): THREE.Mesh => {
+  // What never moves is gathered here and made into a few meshes at the end.
+  const room = new THREE.Group();
+  scene.add(room);
+  const pieces: Piece[] = [];
+  const put = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = room, still = true): THREE.Mesh => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
+    if (still) pieces.push({ mesh, geometry, material });
     return mesh;
   };
 
@@ -44,7 +54,7 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   const tiles = tiled(floorTiles(kit), 40, 40);
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(320, 320).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: tiles.map, bumpMap: tiles.bump, bumpScale: 3, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0xb4aaa2, map: tiles.map, bumpMap: tiles.bump, bumpScale: 3, roughness: 0.55 }),
   );
   floor.position.y = FLOOR;
   floor.receiveShadow = true;
@@ -93,13 +103,15 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   const seatWood = paint(0x9a5f34, 0.55);
   const cushions = [0xd9a441, 0x4f8a86, 0xc65b45, 0xe6d7b5];
   const seatCloth = tiled(cloth, 3, 3);
+  const seats: Seat[] = [];
   cushions.forEach((color, i) => {
     const angle = Math.PI / 4 + (i * Math.PI) / 2 + (i % 2 === 0 ? 0.13 : -0.1);
     const chair = new THREE.Group();
-    chair.position.set(Math.cos(angle) * 12.6, 0, Math.sin(angle) * 12.6);
+    chair.position.set(Math.cos(angle) * CHAIR_AT, 0, Math.sin(angle) * CHAIR_AT);
+    seats.push({ x: chair.position.x, z: chair.position.z, angle });
     chair.rotation.y = -angle + (i % 2 === 0 ? 0.18 : -0.22);
     put(new THREE.CylinderGeometry(2.1, 1.95, 0.35, 36), seatWood, 0, -3, 0, chair);
-    const cushion = put(new THREE.SphereGeometry(1.85, 32, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.94, map: seatCloth.map, bumpMap: seatCloth.bump, bumpScale: 3 }), 0, -2.75, 0, chair);
+    const cushion = put(new THREE.SphereGeometry(1.85, 32, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.94, map: seatCloth.map, bumpMap: seatCloth.bump, bumpScale: 3 }), 0, SEAT_TOP - 0.28, 0, chair);
     cushion.scale.y = 0.17;
     for (let k = 0; k < 4; k += 1) {
       const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
@@ -109,7 +121,7 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
     const back = put(new THREE.TorusGeometry(2, 0.17, 10, 28, 1.7), seatWood, -0.1, -0.2, 0, chair);
     back.rotation.x = Math.PI / 2;
     back.rotation.z = -0.85;
-    scene.add(chair);
+    room.add(chair);
   });
 
   // ---- counters along the back and the left ----------------------------------
@@ -153,7 +165,7 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
     group.rotation.y = turn;
     put(new RoundedBoxGeometry(2.2, 0.16, 2, 2, 0.06), iron, 0, 0.1, 0, group);
     put(new RoundedBoxGeometry(2.2, 1.6, 0.6, 3, 0.18), paint(color, 0.35), 0, 0.85, -0.9, group);
-    scene.add(group);
+    room.add(group);
   };
   dock(-19.6, -4, Math.PI / 2, 0x35b8a6);
   dock(-19.6, 1, Math.PI / 2, 0xd9482f);
@@ -171,13 +183,14 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
     const stem = new THREE.Group();
     stem.position.y = 2.5 + random() * 0.6;
     stem.rotation.y = i * 2.4;
-    const leaf = put(leafShape, leafMaterial, 1.5, 0.9 + random() * 1.3, 0, stem);
+    const leaf = put(leafShape, leafMaterial, 1.5, 0.9 + random() * 1.3, 0, stem, false);
     leaf.scale.set(1.25 + random() * 0.5, 0.08, 0.5);
     leaf.rotation.z = 0.25 - random() * 0.6;
     pot.add(stem);
     leaves.push(stem);
   }
-  scene.add(pot);
+  room.add(pot);
+  fuse(room, pieces);
 
   // ---- light: evening sun through the window, a lamp over the table ------------
   scene.add(new THREE.HemisphereLight(0xffeed6, 0x40352c, 0.5));
@@ -186,8 +199,8 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   sun.castShadow = kit.quality !== 'low';
   const detail = kit.quality === 'high' ? 2048 : 1024;
   sun.shadow.mapSize.set(detail, detail);
-  sun.shadow.camera.left = -19; sun.shadow.camera.right = 19;
-  sun.shadow.camera.top = 19; sun.shadow.camera.bottom = -19;
+  sun.shadow.camera.left = -27; sun.shadow.camera.right = 27;
+  sun.shadow.camera.top = 27; sun.shadow.camera.bottom = -27;
   sun.shadow.camera.near = 4; sun.shadow.camera.far = 60;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.03;
@@ -198,7 +211,22 @@ export function buildKitchen(kit: Kit, scene: THREE.Scene): Kitchen {
   lamp.position.set(3, 19, 12);
   scene.add(lamp, lamp.target);
 
+  // The window: nobody sees the wall, only the shape of the light that comes through it. One wide pane
+  // lights the whole table, and two narrow ones lay bars of light on the floor beside it.
+  const wall = new THREE.Shape([new THREE.Vector2(-60, -60), new THREE.Vector2(60, -60), new THREE.Vector2(60, 60), new THREE.Vector2(-60, 60)]);
+  for (const [left, right] of [[-20, -11.2], [-10.4, 10.4], [11.2, 20]]) {
+    for (const [low, high] of [[-14, 9.6], [10.4, 17]]) {
+      wall.holes.push(new THREE.Path([new THREE.Vector2(left, low), new THREE.Vector2(left, high), new THREE.Vector2(right, high), new THREE.Vector2(right, low)]));
+    }
+  }
+  const pane = new THREE.Mesh(new THREE.ShapeGeometry(wall), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+  pane.castShadow = true;
+  pane.position.copy(sun.position).multiplyScalar(0.74);
+  pane.lookAt(sun.position);
+  scene.add(pane);
+
   return {
+    crowd: buildCrowd(kit, scene, seats),
     update(time) {
       leaves.forEach((stem, i) => { stem.rotation.z = Math.sin(time * 0.7 + i) * 0.03; });
     },

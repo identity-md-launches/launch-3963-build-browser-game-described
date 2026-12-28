@@ -9,7 +9,8 @@ checked. Installing, previewing and rebuilding are in [README.md](README.md).
 The scene is the interface. A warm wooden table fills the view, and everything a player needs is
 either on it (the charge arrow, the crumb rings, the spill and its tipped glass, the lit rim, the target in
 the middle) or on one scoreboard above it. It is a toy-like evening kitchen: honey wood, a red and teal rug, chequered tiles,
-low sun. You are pale and teal; Grit, the opponent, is dark and red with a frown.
+low sun through a window. You are pale and teal; Grit, the opponent, is dark and red with a frown. Four kitchen things sit
+on the chairs and watch: a toaster, a teapot, a mug, and pepper with salt.
 
 Two systems meet on screen:
 
@@ -41,8 +42,9 @@ On the wood the same two sides are drawn stronger, in `src/game/index.ts`: `YOUR
 seconds, which have to show on orange.
 
 World colours: vacuums in `src/game/vacuum.ts` (`YOUR_LOOK`, `GRIT_LOOK`), room and furniture in
-`src/game/kitchen.ts`, table, tiles and cloth in `src/game/textures.ts`, crumbs and spill in
-`src/game/props.ts`. Purple is used only for the spill, and the pale ring only for crumbs.
+`src/game/kitchen.ts`, the watchers in `src/game/crowd.ts`, table, tiles and cloth in `src/game/textures.ts`, crumbs and
+spill in `src/game/props.ts`. The floor is kept dark so that the table is the brightest thing and the kit's small white
+read-outs in the corners stand on something. Purple is used only for the spill, and the pale ring only for crumbs.
 
 ## Typography
 
@@ -82,7 +84,10 @@ two vacuums spar until Play is chosen. Gaps are 12px from the kit's pieces and 1
 
 Flat plates, no shadows or borders, in the interface. Depth belongs to the world: one evening sun casts
 the shadows, one lamp lights the table, one small lamp (`HitLight`) jumps to each hit and dies away, one generated room is reflected by every surface, and fog darkens
-what is far off. A light bloom picks out the light rings; it is off at low quality.
+what is far off. The sun comes through a window nobody sees: a cut-out in `buildKitchen` that only casts a shadow, with one
+wide pane for the whole table and narrow ones that lay bars of light on the floor. A light bloom picks out the light rings;
+it is off at low quality. `LEVEL_LIGHT` (`src/game/effects.ts`) runs before it and caps every pixel: without it, one bad
+glint can turn the whole view white for a frame.
 
 ## Shapes
 
@@ -104,15 +109,49 @@ circle: target, sensor line, rope, rim, rug.
 - **Reach rings** (`ReachRing`, `marks.ts`): in the last ten seconds, a circle about the middle through each
   vacuum. The smaller one wins and is drawn thicker.
 - **Tracks** (`Tracks`, `marks.ts`): wet wheel marks after the spill, dark ones after a dash. They fade.
+- **Streak** (`Streak`, `src/game/effects.ts`): a band of the dasher's colour that cools in a quarter of a second.
+- **Hit star** (`HitStars`, `effects.ts`): where a ram lands, in the colour of whoever landed it; larger for a harder hit.
+- **Paper** (`Paper`, `effects.ts`): falls over the table at the end of a match, a full load for you and a third for Grit.
+- **Dust** (`Motes`, `effects.ts`): hangs in the light. None at low quality.
+- **Crowd** (`buildCrowd`, `src/game/crowd.ts`): `cheer(amount)` makes them jump, `salute()` ends a round (toast up, lid up,
+  steam out). Their eyes follow the bout, or whoever has just gone over the edge.
+- **Camera** (`TableCamera`): fixed. `bump()` shakes it for a hit, `watch()` leans it toward a fall for a second and a half.
 - **Glass** (`buildGlass`, `src/game/glass.ts`): lies by the spill and can be knocked off. It never slows a vacuum.
 - **Crumb pile and spill** (`buildCrumbs`, `buildSpill`): the spill is drawn from the same outline the
   physics uses, so what looks slippery is slippery.
 - **Vacuum** (`buildVacuum`, `src/game/vacuum.ts`): a `Look` of shell, trim, light, belt and brow.
 - **Dash button, objective, meters, score, notice, pause**: the kit's own. The objective always names the round and
-  what to do now: ram Grit off, then in the last ten seconds hold the middle or get nearer to it.
+  what to do now: ram Grit off, then in the last ten seconds hold the middle or get to it.
 
-With "Reduce motion" on there is no camera shake, slow motion, hit light, shiver, pulsing, rising
-callout or moving chevrons.
+With "Reduce motion" on there is no camera shake or lean, slow motion, hit light, hit star, shiver, pulsing, rising
+callout, moving chevrons, drifting dust or jumping crowd, and the streak is half as strong.
+
+Each event has something to see and something to hear:
+
+| Event | Seen | Heard |
+| --- | --- | --- |
+| Round opens | Card, name tags, crumbs land | Two wooden sticks, quickening |
+| Go | Card, ring from the middle, crowd | Drum and chime |
+| Charge, full charge | Arrow, lean, eyes narrow; ring | Motor climbs; two high notes |
+| Dash | Streak, dust, ring, scuffs | Rush of air |
+| Ram, bump | Star, sparks, ring, light, callout, crowd; dust | Thud and crack, a gasp near the edge; knock |
+| Crumbs land, eaten, used up | Puff and ring; bits fly in, trail; ring | Patter; crunch and rise; fall |
+| Spill | Drops, ring, wet tracks | Splash |
+| Near the edge | Rim lights up | Beeps |
+| Last ten seconds | Rings, clock beats, objective changes | Tune hurries and darkens, a tick for each of the last five |
+| Lead changes | Lead line lights up | Up for you, down for Grit |
+| Over, landing | Slow motion, lean, dust at the rim; dust on the floor | Falling note; crash |
+| Round ends | Card, marker lands on the board, crowd | Bell if on time, jingle, spoons on pots |
+| Match ends | Paper, spinning winner | Long jingle with drums, spoons on pots |
+| Glass knocked, fallen | Bits | Clink |
+
+## Sound
+
+All in code, all to `kit.audio.out`. `src/game/audio.ts` has the room's hum, a motor and air rush for each vacuum that follow
+speed and charge, and the effects, placed left or right by where they happen. `src/game/music.ts` has the tune: a plucked
+string, bass, drum and wood block on five notes (D E G A B), 32 bars before it repeats. Round two adds a flute line and a
+fuller drum, round three a steady shaker and a quicker beat. In the last ten seconds E and B are flattened. The menus play the string alone. The tune steps
+back for jingles. A compressor and a limiter end the chain.
 
 ## Do's and Don'ts
 
@@ -121,6 +160,9 @@ callout or moving chevrons.
 - Do keep teal for the player and red for Grit, always with the name.
 - Don't draw a menu, a button or a pause of the game's own; the kit has them.
 - Don't move the table without moving its box: the camera follows the box.
+- Do answer a new event in `answer()` (`src/game/index.ts`) with one thing to see and one to hear.
+- Do keep the floor darker than the table.
+- Do put still furniture through `put()` in `kitchen.ts`: `fuse()` (`src/game/fuse.ts`) then merges it by material.
 - Do draw a new word over the table through `plate()` and ask `roomFor()` first.
 - To add a read-out: extend `rooms()` with its box for all three shapes, take that room from the table's
   box, and draw it in `drawBoard`.
@@ -131,74 +173,82 @@ callout or moving chevrons.
   when one is off. The clock decides by distance from the middle.
 - `SETTINGS` in `src/game/table.ts` lays each round: the spill grows and comes nearer the middle, crumbs fall faster.
 - Crumbs give 1.5 times the rolling speed and 1.15 times the dash for 3.2 seconds.
-- A hit while the other charges throws it up to 1.5 times as far. A vacuum just hit, or in the first three seconds of
-  a round, takes 0.58 of a hit, so no one is juggled off the table (`planted`, `src/game/vac.ts`).
+- A hit while the other charges throws it up to 1.5 times as far. A vacuum just hit, or in the first five seconds of
+  a round, takes 0.52 of a hit, so no one is juggled off the table (`planted`, `src/game/vac.ts`).
 - The three opponents are rows of `SKILLS` in `src/game/rival.ts`. All obey the player's rules.
 
 ## Validation record
 
-Stage 2, run on Linux with headless Chromium and software WebGL.
+Stage 3, run on Linux with headless Chromium 161 and software WebGL, on the production export served from a `/preview/`
+subpath. A virtual clock steps the game, so results do not depend on this machine's speed.
 
-**Build.** `npx tsc --noEmit`: no errors. `npm run build`: source check clean on 15 files, build succeeds. `dist/` is
-that output, unedited, with relative URLs, tested from a `/preview/` subpath.
+**Build.** `npx tsc --noEmit`: no errors. `npm run build`: source check clean on 19 files, build succeeds. `dist/` is that
+output, unedited, with relative URLs.
 
-**Rules, without a browser.** A round nobody touches lasts exactly 30 seconds of play at 20, 30, 60 and 144 frames a
-second. Nine seconds of rolling outward stays on the table (7.10 of 7.5). Scripted drivers with a person's delay and
-aim error, 300 matches a cell, matches won:
+**Play on each input.** The same 18 checks on five set-ups: keyboard at 1280x720, touch at 390x844, touch at 844x390, a
+simulated controller at 1280x720, and keyboard at 844x390 with reduced motion. They cover: the round goes live 2.5 seconds after
+Play; steering; holding charges and letting go dashes; pause, with the clock stopped; resuming fires no dash; a player who
+then does nothing loses and reaches the end screen; progress never falls; the end screen fits; Play again starts a new match at
+nought; quit to title; sound was heard; no console errors; no request leaves the page. **18 of 18 pass on all five.** The one console
+warning is the kit's: it asks for a shadow type three has retired. Whole matches were also played by script to a win and to a loss.
+
+**Over the scene.** In every third frame of those runs, each plate the game draws was compared with the kit's objective,
+meters, counters, pause button, Dash button and notice, with the edges of the view, and with the other plates: more than 400
+frames a run, no overlap and nothing cut off. Title, opening, charge, hit, last seconds, round end and match end were
+also looked at in screenshots at 1280x720 and 390x844; title, opening, charge, dash and match end at 844x390.
+
+**Sound.** The real sound code was rendered offline and measured. The bed in play sits near -22 dB RMS and -30 dB in the menus; the
+last ten seconds are 1 to 2 dB louder. Dash, crumbs, spill, tick and gasp were raised after they measured too quiet
+against it. The busiest moment peaks at 0.9 of full scale, so nothing clips.
+
+**Balance, without a browser.** Scripted drivers with a person's delay and aim error, 300 matches a cell, matches won:
 
 | Driver | Easy | Medium | Hard |
 | --- | --- | --- | --- |
-| Does nothing (60 matches) | 0% | 0% | 0% |
-| Only sits in the middle | 49% | 17% | 7% |
-| Rams without stopping | 69% | 47% | 49% |
-| Picks its moment, slow hands | 73% | 50% | 30% |
-| Picks its moment, quick hands | 93% | 76% | 46% |
+| Does nothing | 0% | 0% | 0% |
+| Only sits in the middle | 50% | 21% | 12% |
+| Rams without stopping | 74% | 72% | 56% |
+| Picks its moment, slow hands | 85% | 72% | 50% |
+| Picks its moment, quick hands | 98% | 89% | 70% |
 
-A match takes about a minute and two in five or more go to a third round for the slower drivers. 5% to 10% of their
-rounds end within five seconds. These rank the levels; they are not a measure of what a person will win.
+The careful drivers' rounds almost never end inside six seconds now. These rank the levels; they do not say what a person will win.
 
-**In the browser.** A virtual clock steps the game, so results do not depend on this machine's speed. On the
-production export at 844x390: live play 2.6 seconds after Play; Space, F, Shift and the touch Dash button charge and
-dash; keyboard and touch pause; restart; a player who does nothing loses and reaches the end screen; the end screen
-stays up while the two spar; Play again, Title and quitting mid-match all lead on. 16 of 16 pass. Whole matches were
-played by script to wins and to losses at 1280x720, 390x844, 667x375 and 320x568, some on a test build that differs only
-in not drawing unseen frames, once with reduced motion. No console errors (one warning: the kit asks for a shadow
-type three has retired), no failed requests, progress never fell. In every third frame each plate the game draws
-was compared with the kit's pieces, the view and the other plates: no overlaps in the final runs. Sound was running
-and not silent.
+**Speed.** The frame rate on a graphics card could not be measured here: software WebGL says nothing about one. What was
+measured at 1280x720, high quality: about 210 draw calls (270 to 295 before this stage) and 126,000 triangles a frame over all
+passes, and 2 to 5 milliseconds of script a frame once warm, against a budget of 33 for 30 frames a second. Low quality: 100
+draw calls, 65,000 triangles, no shadows or bloom. The kit also lowers the resolution if the rate stays low.
 
 **Better Interface review.**
 
 | Domain | State | Notes |
 | --- | --- | --- |
 | Accessibility | Checked | Every action works by key; words back up colours; reduced motion honoured. The game is visual and has no text account of play for a screen reader. No screen reader was run. |
-| Layout | Checked | Five sizes above. No other widths, and no native zoom. |
-| Writing | Checked | Callouts say who hit whom. "Dash" is the word on the button, the meter and in the hints. |
+| Layout | Checked | The sizes above. No native zoom. |
+| Writing | Checked | Title, tagline, briefing, objectives and callouts reread. "Dash" is the word on the button, the meter and in the hints. |
 | Typography | Checked | Four sizes, one family. |
 | Colors | Checked | Ratios above are computed from declared values, not sampled from the screen. |
 | UI | Checked | Kit buttons unchanged; the game adds none. |
 
 Findings of this stage, all fixed:
 
-- High, `vac.ts` `collide`: a dash that connected just after its burst did not count as a ram.
-- High, `vac.ts` `planted`: quick hits in a row could win a round in two seconds.
-- High, `index.ts` `update`: pausing while charging fired a dash on return. The charge is now dropped.
-- Medium, `board.ts` `drawCard`: the round card hid both vacuums at 320 wide, and covered name tags or the tip.
-- Medium, `board.ts` `drawBoard`: a callout could cover the player's vacuum; "Grit: caught charging" did not say who
-  was hit; the lead line lost contrast as it lit up.
-- Medium, `marks.ts` `HitLight`: the hit light washed out the pale vacuum.
-- Low, `index.ts` `finish`: round results wrapped on the end screen of a small phone on its side.
+- High, `index.ts` `render`: a bad pixel on a thin plastic edge was spread by the bloom and whited out a frame. Found on the win screen at
+  390 wide, reproduced twice, traced to one mesh, and gone in 36 frames of the same scene with `LEVEL_LIGHT`.
+- Medium, `match.ts` `advance`: crumbs hung in the air while a round was announced. They now land.
+- Medium, `kitchen.ts`: a bright floor competed with the table and washed out the kit's white read-outs.
+- Medium, `glass.ts`: the glass looked like a paper cup.
+- Medium, `audio.ts`: the tune repeated every 8 seconds; several effects were lost under it.
+- Low, `index.ts` `goal`: at 1280 wide the objective ran over a chair and the toaster on it. It is shorter.
+- Low, `index.ts` definition: the tagline left one word on a second line at 390 wide.
 
-**Design probe** (`taste@1`): 14 of 16 checks pass, before the last change to the lead line's colour. It ran on a
-scratch copy whose frame clock stops after the title is drawn, because software WebGL left no time for its screenshots;
-page and styles are the same. The two failures are in protected files:
+**Design probe** (`taste@1`): 14 of 16 checks pass. It ran on a scratch copy of the export with the 3D drawing switched off,
+because software WebGL left no time for its screenshots; page and styles are the same. The two failures are in protected files:
 
-- `share`: the platform's `index.html` has no favicon, description, `og:title` or `og:image`. The assignment forbids
-  editing it and the publisher rebuilds with its own copy. The kit sets the page title to "Vacuum Sumo" on start.
+- `share`: the platform's `index.html` has no favicon, description, `og:title` or `og:image`, and its title is "Game". The
+  assignment forbids editing it and the publisher rebuilds with its own copy. The kit sets the title to "Vacuum Sumo" on start.
 - `chrome`: the kit's title card has both a border and a shadow (`src/platform/shell.css`).
 
 On a phone on its side the kit's menu buttons are 36px tall, under the 44px the guide prefers; also protected. The
 rematch button is the kit's own, so it reads "Play again"; the end screen's text calls it a rematch.
 
-**Not checked.** WebKit and Safari; a physical phone or controller; play by a person; sound by ear; the real frame rate,
-since software WebGL says nothing about a graphics card. A frame is about 270 to 295 draw calls and 100,000 triangles.
+**Not checked.** The frame rate on real hardware; WebKit and Safari; a physical phone or controller; play by a person; the
+sound by ear.

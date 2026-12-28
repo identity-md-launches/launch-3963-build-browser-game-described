@@ -109,6 +109,8 @@ export class Match {
     this.since += dt;
     this.quiet = Math.max(0, this.quiet - dt);
     if (this.stage === 'ready') {
+      // The crumbs land while the round is announced.
+      for (const pile of this.table.piles) pile.age += dt;
       if (this.since < this.readyFor) return;
       this.stage = 'live';
       this.since = 0;

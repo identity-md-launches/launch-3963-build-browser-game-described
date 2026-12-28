@@ -131,7 +131,13 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
   c.font = CLOCK;
   c.textAlign = 'center';
   c.fillStyle = late ? ACCENT : INK;
-  c.fillText(left > 9.95 ? String(Math.ceil(left)) : left.toFixed(1), cx, cy);
+  // Each of the last ten seconds gives the clock a beat.
+  const beat = late && !still ? Math.max(0, 1 - (Math.ceil(left) - left) / 0.22) : 0;
+  c.save();
+  c.translate(cx, cy);
+  c.scale(1 + beat * 0.16, 1 + beat * 0.16);
+  c.fillText(left > 9.95 ? String(Math.ceil(left)) : left.toFixed(1), 0, 0);
+  c.restore();
   c.font = LABEL;
   const names: Array<[string, number, string, number]> = [['You', -1, YOURS, match.wins[YOU]], ['Grit', 1, GRITS, match.wins[RIVAL]]];
   for (const [name, side, color, won] of names) {
@@ -140,8 +146,11 @@ export function drawBoard(canvas: HTMLCanvasElement, place: Rooms, match: Match,
     c.fillStyle = color;
     c.fillText(name, edge, cy - 9);
     for (let i = 0; i < TO_WIN; i += 1) {
+      // The round just won lands on the board.
+      const fresh = match.stage === 'settled' && !!result && i === won - 1 && (result.winner === YOU) === (side < 0);
+      const pop = fresh && !still ? Math.max(0, 1 - match.since / 0.4) * 2.5 : 0;
       c.beginPath();
-      c.arc(edge - side * (5 + i * 16), cy + 10, 5, 0, Math.PI * 2);
+      c.arc(edge - side * (5 + i * 16), cy + 10, 5 + pop, 0, Math.PI * 2);
       if (i < won) c.fill();
       else { c.strokeStyle = color; c.lineWidth = 1.5; c.stroke(); }
     }

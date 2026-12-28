@@ -16,7 +16,7 @@ const DASH_MIN = 6.5;
 const DASH_ADD = 9.8;
 const DASH_COOLDOWN = 0.6;
 const GRIP = 5.5;
-const FIRM_SECONDS = 3;
+const FIRM_SECONDS = 5;
 const WET = 0.13;
 
 /** What a driver asks of a vacuum: a direction on the table (length up to 1), a small turn, and whether the charge is held. */
@@ -203,7 +203,7 @@ export interface Bump {
 const OPEN = 0.5;
 /** Just hit, it digs in for a moment: a second hit straight after the first does less, so no one is juggled off the table. */
 const BRACE_SECONDS = 1.4;
-const BRACED = 0.58;
+const BRACED = 0.52;
 const planted = (v: Vac): number => (v.sinceHit < BRACE_SECONDS || v.firm > 0 ? BRACED : 1) * (1 + (v.charging ? OPEN * v.charge : 0));
 
 const guard = (v: Vac, nx: number, nz: number): number => Math.cos(v.heading) * nx + Math.sin(v.heading) * nz;

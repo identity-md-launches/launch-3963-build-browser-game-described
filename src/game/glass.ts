@@ -15,6 +15,7 @@ export interface Glass {
   /** Says when it was knocked or when it reached the floor in this step. */
   update(dt: number, vacs: readonly [Vac, Vac]): 'knocked' | 'fell' | null;
   readonly x: number;
+  readonly z: number;
 }
 
 export function buildGlass(kit: Kit, scene: THREE.Scene): Glass {
@@ -28,7 +29,7 @@ export function buildGlass(kit: Kit, scene: THREE.Scene): Glass {
     new THREE.Vector2(RADIUS - 0.045, LONG), new THREE.Vector2(0.28, 0.12), new THREE.Vector2(0.001, 0.12),
   ];
   const clear = new THREE.MeshPhysicalMaterial({
-    color: 0xdff1f2, roughness: 0.06, clearcoat: 1, transparent: true, opacity: 0.5, side: THREE.DoubleSide, envMapIntensity: 1.6, bumpMap: speckle.bump, bumpScale: 0.15, depthWrite: false,
+    color: 0xa9cfd2, roughness: 0.04, clearcoat: 1, transparent: true, opacity: 0.2, side: THREE.DoubleSide, envMapIntensity: 1.1, bumpMap: speckle.bump, bumpScale: 0.15, depthWrite: false,
   });
   const cup = new THREE.Mesh(new THREE.LatheGeometry(profile, 40), clear);
   cup.position.y = -LONG / 2;
@@ -38,14 +39,20 @@ export function buildGlass(kit: Kit, scene: THREE.Scene): Glass {
     new THREE.MeshPhysicalMaterial({ color: 0x6d1650, roughness: 0.12, clearcoat: 1, bumpMap: speckle.bump, bumpScale: 0.2 }),
   );
   dregs.position.y = -LONG / 2 + 0.2;
+  // The rim catches the light, so that clear glass still reads on wood.
+  const lip = new THREE.Mesh(
+    new THREE.TorusGeometry(RADIUS - 0.02, 0.022, 8, 40).rotateX(Math.PI / 2),
+    new THREE.MeshPhysicalMaterial({ color: 0xf2fbfa, roughness: 0.08, clearcoat: 1, transparent: true, opacity: 0.85, bumpMap: speckle.bump, bumpScale: 0.1 }),
+  );
+  lip.position.y = LONG / 2;
   const straw = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.04, 0.04, 1.7, 10),
-    new THREE.MeshStandardMaterial({ color: 0xf3e6c8, roughness: 0.7, map: speckle.map, bumpMap: speckle.bump }),
+    new THREE.CylinderGeometry(0.05, 0.05, 1.7, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe8b23c, roughness: 0.6, map: speckle.map, bumpMap: speckle.bump }),
   );
   straw.position.set(0.12, 0.36, 0);
   straw.rotation.z = -0.24;
   straw.castShadow = true;
-  roll.add(cup, dregs, straw);
+  roll.add(cup, dregs, lip, straw);
   roll.rotation.z = Math.PI / 2;
   scene.add(group);
 
@@ -58,6 +65,7 @@ export function buildGlass(kit: Kit, scene: THREE.Scene): Glass {
 
   return {
     get x() { return at.x; },
+    get z() { return at.z; },
     lay(spill) {
       const out = Math.hypot(spill.x, spill.z) || 1;
       const ox = spill.x / out;

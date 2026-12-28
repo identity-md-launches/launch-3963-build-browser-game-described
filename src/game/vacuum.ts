@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Kit } from '../platform/kit/types';
+import { fuse, type Piece } from './fuse';
 import { grain, weave } from './textures';
 import type { Vac } from './vac';
 
@@ -30,12 +31,15 @@ export function buildVacuum(kit: Kit, look: Look): VacuumModel {
   const trim = shiny(look.trim, 0.32);
   const rubber = new THREE.MeshStandardMaterial({ color: 0x1d1d20, roughness: 0.85, map: speckle.map, bumpMap: speckle.bump });
   const belt = new THREE.MeshStandardMaterial({ color: look.belt, roughness: 0.95, map: cloth.map, bumpMap: cloth.bump, bumpScale: 4 });
-  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body): THREE.Mesh => {
+  // The parts that never move against the body are made one mesh for each material at the end.
+  const fixed: Piece[] = [];
+  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = body, moves = parent !== body): THREE.Mesh => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
+    if (!moves) fixed.push({ mesh, geometry, material });
     return mesh;
   };
 
@@ -49,14 +53,14 @@ export function buildVacuum(kit: Kit, look: Look): VacuumModel {
   const lip: THREE.Vector2[] = [
     new THREE.Vector2(0.95, 0.15), new THREE.Vector2(1.01, 0.2), new THREE.Vector2(1.01, 0.42), new THREE.Vector2(0.95, 0.48),
   ];
-  const bumper = add(new THREE.LatheGeometry(lip, 48, Math.PI * 0.02, Math.PI * 0.96), trim, 0, 0, 0);
+  const bumper = add(new THREE.LatheGeometry(lip, 48, Math.PI * 0.02, Math.PI * 0.96), trim, 0, 0, 0, body, true);
   // The belt runs round the back, where the bumper does not, and is tied in a knot.
   const sash: THREE.Vector2[] = [new THREE.Vector2(0.955, 0.22), new THREE.Vector2(0.99, 0.26), new THREE.Vector2(0.99, 0.4), new THREE.Vector2(0.955, 0.44)];
   add(new THREE.LatheGeometry(sash, 40, Math.PI * 1.02, Math.PI * 0.96), belt, 0, 0, 0);
   add(new RoundedBoxGeometry(0.2, 0.24, 0.34, 2, 0.07), belt, -0.99, 0.34, 0);
   const tails: THREE.Mesh[] = [];
   for (const z of [-0.12, 0.12]) {
-    const tail = add(new RoundedBoxGeometry(0.42, 0.05, 0.15, 2, 0.02), belt, -1.24, 0.24, z * 1.5);
+    const tail = add(new RoundedBoxGeometry(0.42, 0.05, 0.15, 2, 0.02), belt, -1.24, 0.24, z * 1.5, body, true);
     tail.rotation.y = z * 1.4;
     tail.rotation.z = 0.35;
     tails.push(tail);
@@ -108,16 +112,21 @@ export function buildVacuum(kit: Kit, look: Look): VacuumModel {
   const brushes: THREE.Group[] = [];
   for (const z of [-0.62, 0.62]) {
     const brush = new THREE.Group();
+    const arms: Piece[] = [];
     brush.position.set(0.6, 0.07, z);
     for (let i = 0; i < 3; i += 1) {
       const arm = new THREE.Group();
       arm.rotation.y = (i / 3) * Math.PI * 2;
-      add(new RoundedBoxGeometry(0.44, 0.02, 0.07, 1, 0.008), rubber, 0.24, 0, 0, arm);
+      const bristle = new RoundedBoxGeometry(0.44, 0.02, 0.07, 1, 0.008);
+      arms.push({ mesh: add(bristle, rubber, 0.24, 0, 0, arm), geometry: bristle, material: rubber });
       brush.add(arm);
     }
+    fuse(brush, arms);
     body.add(brush);
     brushes.push(brush);
   }
+
+  fuse(body, fixed);
 
   let hit = 0;
   let lastStun = 0;

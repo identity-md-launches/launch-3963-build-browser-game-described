@@ -182,7 +182,7 @@ export class HitLight {
     this.lamp.color.set(color);
     this.lamp.position.x = x;
     this.lamp.position.z = z;
-    this.lamp.intensity = Math.max(this.lamp.intensity, 5 + strength * 24);
+    this.lamp.intensity = Math.max(this.lamp.intensity, 4 + strength * 16);
   }
 
   update(dt: number): void {

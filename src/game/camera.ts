@@ -18,12 +18,21 @@ export class TableCamera {
   private fitted = '';
   private snap = true;
   private shake = 0;
+  /** A lean toward the edge someone went over: how far in, and where. */
+  private lean = 0;
+  private leanFor = 0;
+  private leanX = 0;
+  private leanZ = 0;
+  private shot = new THREE.Vector3();
 
   /** How far it stands from the table. */
   get distance(): number { return this.now.y; }
 
   /** The view changed size: take the new place at once instead of gliding to it. */
-  resized(): void { this.fitted = ''; this.snap = true; }
+  resized(): void { this.fitted = ''; this.snap = true; this.leanFor = 0; this.lean = 0; }
+
+  /** Someone went over the edge there: look that way for a moment. */
+  watch(x: number, z: number): void { this.leanX = x; this.leanZ = z; this.leanFor = 1.5; }
 
   bump(amount: number): void { this.shake = Math.max(this.shake, amount); }
 
@@ -33,7 +42,11 @@ export class TableCamera {
     const k = this.snap ? 1 : 1 - Math.exp(-dt * 5);
     this.snap = false;
     this.now.lerp(this.goal, k);
-    this.stand(this.camera, this.now);
+    this.leanFor = still ? 0 : Math.max(0, this.leanFor - dt);
+    this.lean += ((this.leanFor > 0 ? 1 : 0) - this.lean) * (1 - Math.exp(-dt * (this.leanFor > 0 ? 5 : 3)));
+    if (still) this.lean = 0;
+    const { now, lean } = this;
+    this.stand(this.camera, this.shot.set(now.x + this.leanX * 0.1 * lean, now.y * (1 - 0.07 * lean), now.z + this.leanZ * 0.1 * lean));
     this.shake = still ? 0 : this.shake * Math.exp(-dt * 9);
     if (this.shake > 0.004) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;

@@ -192,7 +192,7 @@ export class Bits {
       this.mesh.setColorAt(i, white);
     }
     scene.add(this.mesh);
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 64).rotateX(-Math.PI / 2), material);
       ring.visible = false;
@@ -257,7 +257,7 @@ export class Bits {
       ring.age = Math.min(1, ring.age + dt * 3);
       const eased = 1 - Math.pow(1 - ring.age, 3);
       ring.mesh.scale.setScalar(0.3 + eased * ring.reach);
-      ring.material.opacity = (1 - ring.age) * 0.75;
+      ring.material.opacity = (1 - ring.age) * 0.9;
       if (ring.age >= 1) ring.mesh.visible = false;
     }
   }
